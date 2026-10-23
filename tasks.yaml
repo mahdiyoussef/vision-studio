@@ -1,0 +1,994 @@
+########################################################################
+# CV STUDIO — EXECUTION PROMPT & PRODUCT BACKLOG
+# Feed this whole file to an AI coding agent (e.g. Claude Code) or use it
+# as a sprint-planning document for a human team. It is self-contained:
+# role, constraints, conventions, test strategy, and the full backlog.
+########################################################################
+
+meta:
+  project_name: "CV Studio"
+  tagline: "A unified desktop platform for CV data labeling, augmentation, training, benchmarking, and MLOps."
+  version: "1.0"
+  owner: "TBD"
+  target_stack:
+    desktop_shell: "Electron + electron-builder"
+    frontend: "React 18 + TypeScript + Vite"
+    annotation_canvas: "Konva.js (or Fabric.js) via react-konva"
+    code_editor: "Monaco Editor"
+    charts: "Plotly.js (fallback: Recharts)"
+    backend: "FastAPI (Python 3.11+, async)"
+    task_queue: "Celery + Redis (v1 fallback: asyncio BackgroundTasks)"
+    database: "PostgreSQL 16 + SQLAlchemy 2.0 / SQLModel + Alembic migrations"
+    object_storage: "Local filesystem v1 -> S3-compatible (MinIO) v2"
+    augmentation_engine: "Albumentations"
+    detection_models: "Ultralytics YOLO (v1) -> torchvision / MMDetection (v2)"
+    inference_utils: "Roboflow supervision"
+    experiment_tracking: "Embedded MLflow (tracking server + model registry)"
+    export_runtimes: "ONNX Runtime, OpenVINO, TensorRT"
+  reference_document: "CV-Studio-Architecture-and-Roadmap.md (prior architecture blueprint — treat as source of truth for module boundaries)"
+
+########################################################################
+# EXECUTION PROMPT — paste this whole block as the agent's operating
+# instructions before starting any sprint.
+########################################################################
+execution_prompt: |
+  You are the lead full-stack engineer building "CV Studio," a desktop
+  computer-vision MLOps application (Electron + React + FastAPI +
+  PostgreSQL). You will execute this backlog sprint by sprint, in order.
+
+  OPERATING RULES
+  1. Work one sprint at a time. Do not start sprint N+1 until every story
+     in sprint N meets its Definition of Done, including all listed
+     tests passing.
+  2. For every user story: write the tests in `test_sets` BEFORE or
+     ALONGSIDE the implementation (TDD where practical). A story is not
+     "done" just because the feature works manually — the listed unit,
+     integration, and e2e tests must exist and pass in CI.
+  3. Never invent scope beyond a story's acceptance criteria without
+     flagging it. If a story is ambiguous or blocked by a decision in
+     "open_questions_to_resolve_first," stop and ask rather than guess.
+  4. Treat the FastAPI backend as a standalone service reachable over
+     HTTP/WebSocket even though Electron spawns it locally — no direct
+     Python imports from the Electron/React side, ever.
+  5. Every schema change goes through an Alembic migration, never a
+     manual ALTER or a dropped-and-recreated dev database.
+  6. Keep secrets (DB credentials, API keys) out of source control; use
+     `.env` + a committed `.env.example`.
+  7. After each sprint, produce: (a) a short CHANGELOG entry, (b) a note
+     of any technical debt incurred, (c) updated API docs (FastAPI's
+     auto-generated OpenAPI schema is sufficient, but link it).
+  8. Follow the coding conventions and test strategy sections below
+     without exception.
+  9. If you must reuse or adapt code from an open-source project named
+     in this backlog (e.g. CVAT's annotation UI), preserve its license
+     and attribution, and isolate it behind an internal module boundary
+     so it can be swapped later.
+
+########################################################################
+open_questions_to_resolve_first:
+  - question: "Single-user local desktop app, or team server with Electron as thin client?"
+    default_if_unanswered: "Design Postgres/FastAPI as a server from day one; bundle it locally for v1."
+  - question: "Vendor CVAT's open-source annotation UI, or build the canvas from scratch with Konva?"
+    default_if_unanswered: "Build from scratch with Konva for full control; revisit if velocity suffers."
+  - question: "Local-GPU-only training, or support submitting jobs to a remote GPU box/cluster?"
+    default_if_unanswered: "Local-only for v1; design the task queue interface so a remote executor can be swapped in later."
+
+########################################################################
+conventions:
+  branching: "trunk-based; feature branches named sprintN/US-XXX-short-slug, squash-merge to main"
+  commits: "Conventional Commits (feat:, fix:, chore:, test:, docs:)"
+  backend_style: "black + ruff + mypy strict on new modules; PEP8"
+  frontend_style: "eslint (airbnb-typescript) + prettier; functional components + hooks only"
+  api_contract: "FastAPI generates OpenAPI schema -> openapi-typescript-codegen produces the TS client consumed by React; never hand-write duplicate types"
+  db_migrations: "one Alembic revision per schema-changing story, reviewed before merge"
+  folder_structure:
+    root:
+      - "apps/desktop        # Electron main process"
+      - "apps/frontend       # React renderer"
+      - "services/api        # FastAPI app"
+      - "services/worker     # Celery tasks (training, augmentation, benchmarking)"
+      - "packages/shared-types # generated OpenAPI TS client + shared enums"
+      - "infra/              # docker-compose, Alembic migrations, seed scripts"
+      - "tests/               # cross-cutting e2e (Playwright) suites"
+
+########################################################################
+definition_of_ready:
+  - "Story has a clear user_story (as_a/i_want/so_that)"
+  - "Acceptance criteria are written in Given/When/Then form"
+  - "Dependencies on other stories/sprints are identified"
+  - "Test sets are specified (not just 'add tests')"
+  - "UI stories reference which architecture module (section 3.x) they belong to"
+
+definition_of_done:
+  - "All acceptance criteria pass manual verification"
+  - "All listed unit + integration tests exist and pass in CI"
+  - "e2e test (where specified) passes against a locally running stack"
+  - "No new mypy/ruff/eslint errors introduced"
+  - "Alembic migration applied cleanly to a fresh database"
+  - "OpenAPI schema regenerated and TS client updated if the API changed"
+  - "CHANGELOG updated"
+
+########################################################################
+test_strategy:
+  philosophy: "Test pyramid: many fast unit tests, fewer integration tests against a real Postgres + FastAPI test instance, a thin layer of Playwright e2e tests covering the critical MLOps loop end-to-end."
+  tools:
+    backend_unit: "pytest + pytest-asyncio"
+    backend_integration: "pytest + httpx.AsyncClient against a test FastAPI app + a dockerized Postgres test database (testcontainers-python)"
+    frontend_unit: "Vitest + React Testing Library"
+    frontend_component: "Storybook + Chromatic (or Playwright component testing) for the annotation canvas and pipeline builder"
+    e2e: "Playwright, driving the packaged Electron app"
+    ml_smoke_tests: "a tiny fixture dataset (~20 images, 2 classes) used to run real train/val/export/benchmark cycles fast enough for CI (few seconds, 1-2 epochs, nano model size)"
+  fixtures:
+    - name: "fixture_dataset_coco8_mini"
+      description: "20-image, 2-class detection dataset in COCO + YOLO format, checked into tests/fixtures/, used across labeling, augmentation, training, and benchmarking tests"
+    - name: "fixture_video_clip"
+      description: "5-second, low-res mp4 with 1-2 tracked objects, used for video annotation and inference-playground tests"
+    - name: "fixture_checkpoint_yolo_nano"
+      description: "a pre-trained tiny YOLO checkpoint committed via git-lfs or downloaded in CI setup, used to test inference/benchmark without a full training run"
+  coverage_targets:
+    backend: ">=80% line coverage on services/api and services/worker"
+    frontend: ">=70% line coverage on components with business logic (canvas state, pipeline builder, run comparison)"
+  ci_gates:
+    - "pytest (unit+integration) must pass"
+    - "vitest must pass"
+    - "at least the 'critical path' Playwright e2e suite (tagged @critical) must pass before merge to main"
+    - "full e2e suite runs nightly, not on every PR, due to training-job runtime"
+
+########################################################################
+epics:
+  - id: EPIC-00
+    name: "Foundation & Environment"
+    maps_to_architecture: "Section 2 (High-level architecture)"
+  - id: EPIC-01
+    name: "Project & Workspace Management"
+    maps_to_architecture: "Section 3.1"
+  - id: EPIC-02
+    name: "Data Labeling Studio"
+    maps_to_architecture: "Section 3.2"
+  - id: EPIC-03
+    name: "Augmentation & Filters Studio"
+    maps_to_architecture: "Section 3.3"
+  - id: EPIC-04
+    name: "Training Console"
+    maps_to_architecture: "Section 3.4"
+  - id: EPIC-05
+    name: "Live Plots & Experiment Explorer / MLOps"
+    maps_to_architecture: "Section 3.5"
+  - id: EPIC-06
+    name: "Inference Playground"
+    maps_to_architecture: "Section 3.6"
+  - id: EPIC-07
+    name: "Benchmarking"
+    maps_to_architecture: "Section 3.7"
+  - id: EPIC-08
+    name: "Advanced / Differentiator Features"
+    maps_to_architecture: "Section 5 (idea list)"
+  - id: EPIC-09
+    name: "Hardening, Packaging & Release"
+    maps_to_architecture: "Cross-cutting"
+
+########################################################################
+# SPRINT BACKLOG
+########################################################################
+sprints:
+
+  - id: SPRINT-0
+    name: "Foundation & Environment Setup"
+    duration: "1 week"
+    epic: EPIC-00
+    sprint_goal: "A running skeleton: Electron opens a React window, React talks to a FastAPI backend over HTTP, Postgres schema exists and migrates cleanly, CI pipeline is green."
+    stories:
+      - id: US-001
+        title: "Monorepo scaffolding"
+        priority: P0
+        story_points: 3
+        user_story:
+          as_a: "developer"
+          i_want: "a monorepo with the folder structure defined in conventions"
+          so_that: "every future story has a consistent place to live"
+        tasks:
+          - "Initialize apps/desktop (Electron), apps/frontend (Vite+React+TS), services/api (FastAPI), services/worker, packages/shared-types, infra/"
+          - "Set up root-level package manager workspaces (pnpm workspaces) and a Python workspace (uv or poetry) for services/*"
+          - "Add pre-commit hooks: black, ruff, eslint, prettier"
+        acceptance_criteria:
+          - "Given a fresh clone, when I run the documented bootstrap command, then all workspaces install without error"
+        test_sets:
+          unit: []
+          integration: []
+          e2e: []
+          manual:
+            - "Fresh clone + bootstrap script completes on macOS, Windows, and Linux CI runners"
+        definition_of_done_notes: "No app logic yet — this story is infra only, but CI must already run (even if it just lints)"
+
+      - id: US-002
+        title: "FastAPI skeleton with health check"
+        priority: P0
+        story_points: 2
+        user_story:
+          as_a: "developer"
+          i_want: "a minimal FastAPI app with a /health endpoint and auto-generated OpenAPI docs"
+          so_that: "the frontend and Electron main process have something real to connect to"
+        tasks:
+          - "Create services/api/main.py with FastAPI app, CORS config for the Electron renderer origin"
+          - "Add GET /health returning {status: ok, version}"
+          - "Wire up uvicorn run command + Dockerfile for services/api"
+        acceptance_criteria:
+          - "Given the API is running, when I GET /health, then I receive 200 and {status: 'ok'}"
+          - "Given the API is running, when I GET /docs, then the Swagger UI renders"
+        test_sets:
+          unit:
+            - "test_health_endpoint_returns_200_and_ok_status"
+          integration: []
+          e2e: []
+        definition_of_done_notes: "Deploy target for this sprint is localhost only"
+
+      - id: US-003
+        title: "PostgreSQL schema bootstrap + Alembic"
+        priority: P0
+        story_points: 3
+        user_story:
+          as_a: "developer"
+          i_want: "an initial Postgres schema (projects, users, media_assets placeholder tables) managed by Alembic"
+          so_that: "every later story can add migrations on top of a known baseline"
+        tasks:
+          - "docker-compose service for Postgres 16 in infra/"
+          - "SQLAlchemy models: Project, MediaAsset (stub), User (stub, single local user for v1)"
+          - "Alembic init + first revision"
+          - "Seed script for local dev (infra/seed.py)"
+        acceptance_criteria:
+          - "Given a fresh Postgres container, when I run 'alembic upgrade head', then all baseline tables exist"
+          - "Given the seed script runs, when I query projects, then at least one demo project exists"
+        test_sets:
+          unit:
+            - "test_project_model_field_constraints (name required, unique per user)"
+          integration:
+            - "test_alembic_upgrade_head_succeeds_on_fresh_db (testcontainers Postgres)"
+            - "test_seed_script_creates_demo_project"
+          e2e: []
+        definition_of_done_notes: "Downgrade migration must also be verified (alembic downgrade base then upgrade head again)"
+
+      - id: US-004
+        title: "Electron shell loads React app and pings FastAPI"
+        priority: P0
+        story_points: 3
+        user_story:
+          as_a: "user"
+          i_want: "to open the desktop app and see a dashboard shell that confirms the backend is reachable"
+          so_that: "I know the three layers (Electron, React, FastAPI) are correctly wired together"
+        tasks:
+          - "Electron main process spawns the FastAPI subprocess on app start, kills it cleanly on quit"
+          - "React app shows a 'Backend: Connected/Disconnected' indicator polling /health"
+          - "Basic app shell layout: sidebar nav stubs for Projects, Labeling, Augmentation, Training, Inference, MLOps"
+        acceptance_criteria:
+          - "Given I launch the packaged app, when the FastAPI subprocess is healthy, then the UI shows 'Connected' within 5 seconds"
+          - "Given I quit the app, when the process exits, then no orphaned FastAPI process remains"
+        test_sets:
+          unit:
+            - "test_health_indicator_shows_connected_when_api_returns_200 (RTL, mocked fetch)"
+            - "test_health_indicator_shows_disconnected_when_api_unreachable"
+          integration: []
+          e2e:
+            - "@critical e2e_app_launches_and_shows_connected_status (Playwright driving packaged Electron build)"
+        definition_of_done_notes: "This is the first Playwright e2e test in the suite — get the harness working now, it will be reused every sprint"
+
+    sprint_test_gate: "CI must run: backend unit tests, backend integration tests against dockerized Postgres, frontend unit tests, and the single @critical e2e smoke test, all green."
+
+  - id: SPRINT-1
+    name: "Project & Workspace Management"
+    duration: "1 week"
+    epic: EPIC-01
+    sprint_goal: "Users can create, configure, list, and delete CV projects, each with a defined task type and class schema."
+    stories:
+      - id: US-010
+        title: "Create project with task type and class schema"
+        priority: P0
+        story_points: 5
+        user_story:
+          as_a: "CV engineer"
+          i_want: "to create a new project and define its task type (detection/segmentation/classification/pose/OBB) and class list"
+          so_that: "all later labeling and training work is scoped to a consistent schema"
+        tasks:
+          - "POST /projects endpoint (name, task_type, classes[])"
+          - "Project creation wizard UI (stepper: name -> task type -> classes)"
+          - "Postgres tables: projects, project_classes"
+        acceptance_criteria:
+          - "Given I fill the wizard with a valid name, task type, and >=1 class, when I submit, then the project appears in the project list"
+          - "Given I submit with zero classes, when I try to proceed, then I see a validation error and cannot submit"
+        test_sets:
+          unit:
+            - "test_create_project_endpoint_persists_classes"
+            - "test_create_project_rejects_empty_class_list"
+            - "test_wizard_blocks_next_step_without_task_type_selected (RTL)"
+          integration:
+            - "test_create_project_then_get_project_returns_matching_schema"
+          e2e:
+            - "@critical e2e_create_project_end_to_end_appears_in_dashboard"
+
+      - id: US-011
+        title: "List, open, and delete projects"
+        priority: P0
+        story_points: 3
+        user_story:
+          as_a: "CV engineer"
+          i_want: "to see all my projects on a dashboard and delete ones I no longer need"
+          so_that: "I can manage multiple concurrent CV efforts"
+        tasks:
+          - "GET /projects, DELETE /projects/{id} (cascade delete media, annotations, runs)"
+          - "Project dashboard grid with thumbnails/metadata (image count, last modified, task type badge)"
+          - "Confirm-delete modal warning about cascade"
+        acceptance_criteria:
+          - "Given 3 existing projects, when I load the dashboard, then all 3 render with correct task-type badges"
+          - "Given I delete a project, when I confirm, then it disappears from the list and its media/annotations are removed from storage"
+        test_sets:
+          unit:
+            - "test_delete_project_cascades_to_media_assets_and_annotations"
+          integration:
+            - "test_delete_project_removes_associated_files_from_object_storage"
+          e2e:
+            - "e2e_delete_project_removes_it_from_dashboard"
+
+      - id: US-012
+        title: "Project settings & collaborators (stub for single-user v1)"
+        priority: P2
+        story_points: 2
+        user_story:
+          as_a: "CV engineer"
+          i_want: "a settings page per project for renaming, editing class list, and (future) inviting collaborators"
+          so_that: "the schema isn't locked in immutably after creation"
+        tasks:
+          - "PATCH /projects/{id}"
+          - "Settings UI with rename + class add/remove (warn if removing a class with existing annotations)"
+        acceptance_criteria:
+          - "Given a project with annotated images, when I try to remove a class used by an annotation, then I see a warning requiring confirmation"
+        test_sets:
+          unit:
+            - "test_remove_class_in_use_requires_force_flag"
+          integration:
+            - "test_patch_project_updates_class_list_and_preserves_orphaned_annotations_flagged"
+          e2e: []
+
+    sprint_test_gate: "All Sprint 0 gates remain green, plus project CRUD integration tests pass against a reset test database per test run (no cross-test pollution)."
+
+  - id: SPRINT-2
+    name: "Data Labeling Studio — MVP (bounding box + polygon)"
+    duration: "2 weeks"
+    epic: EPIC-02
+    sprint_goal: "A user can import images, draw bounding box and polygon annotations on a canvas, and export the labeled set as COCO and YOLO format."
+    stories:
+      - id: US-020
+        title: "Bulk image import into a project"
+        priority: P0
+        story_points: 5
+        user_story:
+          as_a: "CV engineer"
+          i_want: "to import a folder of images into a project"
+          so_that: "I have media to annotate"
+        tasks:
+          - "POST /projects/{id}/media (multipart bulk upload) with server-side thumbnailing"
+          - "Electron native folder-picker dialog wired to the import flow"
+          - "Media grid view with thumbnail, filename, annotation-status badge"
+        acceptance_criteria:
+          - "Given I select a folder of 50 images, when import completes, then all 50 appear in the media grid with correct thumbnails"
+          - "Given an unsupported file type is in the folder, when import runs, then it is skipped and reported, not silently dropped or crashing the import"
+        test_sets:
+          unit:
+            - "test_media_upload_rejects_unsupported_mime_types_with_report"
+            - "test_thumbnail_generation_produces_expected_dimensions"
+          integration:
+            - "test_bulk_import_50_images_all_persisted_with_correct_metadata (fixture_dataset_coco8_mini scaled up)"
+          e2e:
+            - "@critical e2e_import_folder_and_see_thumbnails_in_grid"
+
+      - id: US-021
+        title: "Bounding box annotation on canvas"
+        priority: P0
+        story_points: 8
+        user_story:
+          as_a: "annotator"
+          i_want: "to draw, move, resize, and delete bounding boxes on an image, tagged with a class"
+          so_that: "I can produce detection training labels"
+        tasks:
+          - "Konva-based canvas component: draw-new-box tool, select/move/resize handles, delete (Del key)"
+          - "Class picker with keyboard shortcuts (1-9) for fast tagging"
+          - "POST/PUT/DELETE /media/{id}/annotations"
+          - "Undo/redo stack (min 20 steps) scoped per image"
+        acceptance_criteria:
+          - "Given I draw a box and assign class 'car', when I save, then the annotation persists and reloads correctly on revisit"
+          - "Given I press Ctrl+Z after deleting a box, when undo runs, then the box reappears with its original coordinates and class"
+        test_sets:
+          unit:
+            - "test_canvas_draw_box_produces_correct_normalized_coordinates"
+            - "test_undo_redo_stack_restores_deleted_box (component test)"
+            - "test_resize_handle_updates_box_dimensions_without_losing_class"
+          integration:
+            - "test_save_annotation_then_fetch_returns_identical_geometry"
+          e2e:
+            - "@critical e2e_draw_box_assign_class_save_reload_persists"
+
+      - id: US-022
+        title: "Polygon / segmentation annotation"
+        priority: P1
+        story_points: 8
+        user_story:
+          as_a: "annotator"
+          i_want: "to draw polygon masks (click-to-add-vertex, close loop)"
+          so_that: "I can produce instance segmentation labels"
+        tasks:
+          - "Polygon tool: vertex add/drag/delete, close-loop on click-near-start"
+          - "Store polygon as ordered point list in Postgres (JSONB) + area/bbox derived fields"
+        acceptance_criteria:
+          - "Given I place 6 vertices and close the loop, when I save, then a valid closed polygon persists"
+          - "Given a self-intersecting polygon is drawn, when I try to save, then I get a validation warning"
+        test_sets:
+          unit:
+            - "test_polygon_self_intersection_detection"
+            - "test_polygon_closes_loop_when_clicking_near_first_vertex"
+          integration:
+            - "test_save_polygon_annotation_persists_ordered_points"
+          e2e:
+            - "e2e_draw_and_save_polygon_segmentation"
+
+      - id: US-023
+        title: "Export dataset as COCO and YOLO format"
+        priority: P0
+        story_points: 5
+        user_story:
+          as_a: "CV engineer"
+          i_want: "to export my labeled project as COCO JSON or YOLO (images + txt + data.yaml)"
+          so_that: "I can train with it or use it outside the app"
+        tasks:
+          - "Export service: annotations -> COCO JSON serializer"
+          - "Export service: annotations -> YOLO txt + generated data.yaml serializer"
+          - "Export UI: format picker + train/val/test split ratio slider"
+        acceptance_criteria:
+          - "Given a project with 20 labeled images, when I export as COCO, then the output validates against the COCO schema"
+          - "Given the same project, when I export as YOLO with an 80/20 split, then image counts in train/ and val/ match the split ratio (+/- rounding)"
+        test_sets:
+          unit:
+            - "test_coco_export_matches_coco_json_schema (fixture_dataset_coco8_mini)"
+            - "test_yolo_export_produces_correct_txt_line_format_per_box"
+            - "test_split_ratio_produces_expected_train_val_counts"
+          integration:
+            - "test_export_roundtrip_reimport_coco_produces_identical_annotations"
+          e2e:
+            - "@critical e2e_export_project_as_yolo_and_verify_zip_contents"
+
+    sprint_test_gate: "Round-trip test (export then re-import) must pass for both COCO and YOLO before this sprint is considered done — this is the highest-risk correctness area in the whole app."
+
+  - id: SPRINT-3
+    name: "Augmentation & Filters Studio"
+    duration: "1.5 weeks"
+    epic: EPIC-03
+    sprint_goal: "Users can build a named, reusable Albumentations pipeline with live before/after preview, label-aware (boxes/masks transform with the image)."
+    stories:
+      - id: US-030
+        title: "Augmentation pipeline builder UI"
+        priority: P0
+        story_points: 5
+        user_story:
+          as_a: "CV engineer"
+          i_want: "to add, reorder, and configure augmentation steps (flip, rotate, brightness, blur, CLAHE, mosaic) in a list"
+          so_that: "I can compose a reusable transform pipeline"
+        tasks:
+          - "Transform catalog UI (searchable list of supported Albumentations transforms with parameter forms)"
+          - "Drag-to-reorder pipeline list"
+          - "POST /projects/{id}/augmentation-recipes (named, versioned, stored as JSON spec)"
+        acceptance_criteria:
+          - "Given I add HorizontalFlip and RandomBrightnessContrast in that order, when I save as 'recipe-v1', then the JSON spec preserves both transforms and their order"
+        test_sets:
+          unit:
+            - "test_recipe_json_spec_preserves_transform_order_and_params"
+          integration:
+            - "test_save_and_reload_recipe_returns_identical_spec"
+          e2e:
+            - "e2e_build_two_step_pipeline_and_save_recipe"
+
+      - id: US-031
+        title: "Live before/after preview with label overlay"
+        priority: P0
+        story_points: 5
+        user_story:
+          as_a: "CV engineer"
+          i_want: "to see a sample image before and after the current pipeline is applied, with bounding boxes/masks correctly transformed"
+          so_that: "I can trust the augmentation won't corrupt my labels"
+        tasks:
+          - "Backend endpoint: POST /augmentation-recipes/{id}/preview (applies pipeline to one sample image server-side via Albumentations, returns transformed image + transformed annotations)"
+          - "Side-by-side preview component in the pipeline builder"
+        acceptance_criteria:
+          - "Given a recipe with HorizontalFlip, when I preview on an image with a bounding box, then the previewed box is correctly mirrored, not left in its original position"
+        test_sets:
+          unit:
+            - "test_albumentations_wrapper_transforms_bbox_coordinates_correctly_on_flip"
+            - "test_albumentations_wrapper_transforms_polygon_points_correctly_on_rotate"
+          integration:
+            - "test_preview_endpoint_returns_transformed_image_and_annotations (fixture_dataset_coco8_mini)"
+          e2e:
+            - "@critical e2e_preview_shows_correctly_mirrored_box_after_flip"
+
+      - id: US-032
+        title: "Attach recipe to a training run"
+        priority: P1
+        story_points: 3
+        user_story:
+          as_a: "CV engineer"
+          i_want: "to select a saved augmentation recipe when configuring a training run"
+          so_that: "augmentation is applied consistently and reproducibly during training"
+        tasks:
+          - "Link augmentation_recipe_id on the training_run record (FK, nullable)"
+          - "Recipe selector dropdown in the (not-yet-built) training config UI — stub the dropdown now, wire fully in Sprint 4"
+        acceptance_criteria:
+          - "Given a saved recipe exists, when I create a training run config, then I can select it and it's persisted on the run record"
+        test_sets:
+          unit:
+            - "test_training_run_persists_augmentation_recipe_foreign_key"
+          integration: []
+          e2e: []
+
+    sprint_test_gate: "The bbox/polygon coordinate-transform unit tests are the critical gate here — a bug in these silently corrupts every downstream training run, so they must cover flip, rotate, crop, and resize at minimum."
+
+  - id: SPRINT-4
+    name: "Training Console MVP (YOLO detection only)"
+    duration: "2 weeks"
+    epic: EPIC-04
+    sprint_goal: "A user can configure a YOLO detection training run via a YAML editor, launch it as a background job, and watch live loss/mAP plots stream in."
+    stories:
+      - id: US-040
+        title: "Training run configuration + YAML editor"
+        priority: P0
+        story_points: 5
+        user_story:
+          as_a: "CV engineer"
+          i_want: "to edit the Ultralytics data.yaml / hyperparameter config in a Monaco-based editor with schema validation"
+          so_that: "I can catch config typos before committing a long-running job"
+        tasks:
+          - "Embed Monaco Editor with a YAML language mode + custom JSON-schema validation for Ultralytics config keys"
+          - "Auto-generate data.yaml from the project's exported dataset (Sprint 2) as a starting point"
+          - "POST /projects/{id}/training-runs (status=queued)"
+        acceptance_criteria:
+          - "Given I enter an invalid key (e.g. 'epocsh: 50'), when I type it, then the editor shows an inline validation warning before I submit"
+          - "Given a valid config, when I submit, then a training_runs row is created with status=queued"
+        test_sets:
+          unit:
+            - "test_yaml_schema_validation_flags_unknown_keys"
+            - "test_yaml_schema_validation_flags_wrong_types (e.g. epochs as string)"
+          integration:
+            - "test_create_training_run_persists_config_and_queued_status"
+          e2e:
+            - "e2e_edit_yaml_with_typo_shows_inline_warning"
+
+      - id: US-041
+        title: "Background job execution via Ultralytics train()"
+        priority: P0
+        story_points: 8
+        user_story:
+          as_a: "CV engineer"
+          i_want: "my queued training run to actually execute Ultralytics YOLO training as a background worker job"
+          so_that: "I get a trained model checkpoint without blocking the UI"
+        tasks:
+          - "Celery task: load YOLO(model_variant), call model.train(**config), write checkpoints to object storage"
+          - "Job status transitions: queued -> running -> completed/failed, persisted to Postgres"
+          - "Failure handling: capture stack trace, surface in UI, allow retry"
+        acceptance_criteria:
+          - "Given a valid queued run using fixture_dataset_coco8_mini and 1 epoch, when the worker picks it up, then it completes with status=completed and a checkpoint file exists in storage"
+          - "Given a run with a corrupt dataset path, when it executes, then status=failed with a readable error message, not a silent hang"
+        test_sets:
+          unit:
+            - "test_job_status_transitions_follow_valid_state_machine (no queued->completed skipping running)"
+          integration:
+            - "test_end_to_end_train_1_epoch_on_fixture_dataset_produces_checkpoint (real Ultralytics call, nano model, CI-fast)"
+            - "test_training_failure_captured_and_status_set_to_failed"
+          e2e:
+            - "@critical e2e_launch_training_run_and_see_status_progress_to_completed (allow generous timeout in CI)"
+
+      - id: US-042
+        title: "Live metric streaming to the UI"
+        priority: P0
+        story_points: 5
+        user_story:
+          as_a: "CV engineer"
+          i_want: "to see loss and mAP update live in a chart while training runs"
+          so_that: "I can catch a diverging run early and kill it instead of waiting hours"
+        tasks:
+          - "WebSocket endpoint /ws/training-runs/{id} streaming per-epoch metrics from the Ultralytics callback hooks"
+          - "Plotly-based live chart component (loss, mAP50, mAP50-95, precision, recall)"
+          - "Kill/cancel run button wired to Celery task revoke"
+        acceptance_criteria:
+          - "Given a run is training, when an epoch completes, then the chart updates within 2 seconds without a manual refresh"
+          - "Given I click 'cancel', when the worker receives it, then the job stops within one epoch boundary and status=cancelled"
+        test_sets:
+          unit:
+            - "test_websocket_message_schema_matches_expected_metric_shape"
+            - "test_chart_component_appends_new_epoch_point_without_full_rerender (component test)"
+          integration:
+            - "test_websocket_streams_metrics_during_real_1_epoch_training_run"
+            - "test_cancel_endpoint_stops_running_job_and_updates_status"
+          e2e:
+            - "@critical e2e_start_run_watch_live_chart_update_then_cancel"
+
+    sprint_test_gate: "This sprint introduces real (if tiny) model training into CI — confirm CI runners have enough CPU/time budget; if not, tag ml_smoke_tests to run on a slower nightly lane instead of every PR."
+
+  - id: SPRINT-5
+    name: "MLOps: Experiment Tracking, Comparison & Model Registry"
+    duration: "1.5 weeks"
+    epic: EPIC-05
+    sprint_goal: "Every training run's params/metrics/artifacts are tracked (via embedded MLflow), runs can be compared side by side, and completed models can be registered and staged."
+    stories:
+      - id: US-050
+        title: "Embed MLflow tracking into the training job"
+        priority: P0
+        story_points: 5
+        user_story:
+          as_a: "CV engineer"
+          i_want: "every training run to automatically log params, metrics, and the final checkpoint to an MLflow tracking store"
+          so_that: "I have a durable, standard-format experiment history"
+        tasks:
+          - "Configure mlflow tracking URI pointing at local file store or Postgres-backed MLflow backend"
+          - "Wrap the Celery training task with mlflow.start_run(), log_params, log_metrics per epoch, log_artifact(checkpoint)"
+          - "Store mlflow_run_id on the training_runs Postgres row for cross-referencing"
+        acceptance_criteria:
+          - "Given a completed training run, when I query MLflow by its run_id, then params and per-epoch metrics match what's shown in the app's chart"
+        test_sets:
+          unit:
+            - "test_mlflow_run_id_persisted_on_training_run_record"
+          integration:
+            - "test_mlflow_logged_metrics_match_websocket_streamed_metrics_for_same_run"
+          e2e: []
+
+      - id: US-051
+        title: "Run comparison view (params + metrics diff)"
+        priority: P0
+        story_points: 5
+        user_story:
+          as_a: "CV engineer"
+          i_want: "to select 2+ runs and see a side-by-side diff of hyperparameters and final metrics"
+          so_that: "I can understand what changed between a good run and a bad one without a spreadsheet"
+        tasks:
+          - "GET /training-runs/compare?ids=... aggregating MLflow data"
+          - "Diff table UI highlighting changed params in a distinct color"
+        acceptance_criteria:
+          - "Given two runs with different learning rates, when I compare them, then the learning_rate row is visually highlighted as differing"
+        test_sets:
+          unit:
+            - "test_diff_highlighting_logic_flags_changed_params_only"
+          integration:
+            - "test_compare_endpoint_returns_correct_param_and_metric_sets_for_two_runs"
+          e2e:
+            - "e2e_select_two_runs_and_see_highlighted_diff_table"
+
+      - id: US-052
+        title: "Model registry with stage transitions"
+        priority: P0
+        story_points: 5
+        user_story:
+          as_a: "CV engineer"
+          i_want: "to register a completed run's checkpoint as a named model version and move it through Staging -> Production -> Archived"
+          so_that: "there's one clear source of truth for 'which model is live'"
+        tasks:
+          - "POST /models (from training_run_id) creates a model_versions row + registers with MLflow Model Registry"
+          - "PATCH /models/{id}/stage with allowed transitions enforced server-side"
+          - "Model registry UI: list, stage badge, promote/demote actions"
+        acceptance_criteria:
+          - "Given a completed run, when I register it, then it appears in the model registry with stage=None"
+          - "Given a model in Staging, when I promote it to Production, then any other model previously in Production for that project moves to Archived automatically"
+        test_sets:
+          unit:
+            - "test_stage_transition_enforces_valid_state_machine (e.g. cannot go Archived->Production directly without re-staging, per your chosen policy)"
+            - "test_promoting_to_production_archives_previous_production_model"
+          integration:
+            - "test_register_model_creates_mlflow_registry_entry_and_postgres_row"
+          e2e:
+            - "@critical e2e_register_model_promote_to_production_and_verify_previous_archived"
+
+    sprint_test_gate: "Verify MLflow data and Postgres data never diverge — add a scheduled consistency-check test that fails CI if a training_runs.mlflow_run_id has no matching MLflow run."
+
+  - id: SPRINT-6
+    name: "Inference Playground"
+    duration: "1.5 weeks"
+    epic: EPIC-06
+    sprint_goal: "Users can run a registered model against an uploaded image, an uploaded video, or a live camera feed, with detections overlaid via supervision."
+    stories:
+      - id: US-060
+        title: "Single-image inference with overlay"
+        priority: P0
+        story_points: 5
+        user_story:
+          as_a: "CV engineer"
+          i_want: "to upload an image and see the selected model's detections overlaid with class labels and confidence scores"
+          so_that: "I can visually sanity-check model quality"
+        tasks:
+          - "POST /models/{id}/infer/image endpoint loading the ONNX/PT checkpoint and running inference"
+          - "Use supervision's BoxAnnotator/MaskAnnotator to render overlays server-side or return raw detections for client-side rendering (prefer client-side for interactivity)"
+          - "Confidence threshold slider + class filter checkboxes"
+        acceptance_criteria:
+          - "Given a model and a test image with a known object, when I run inference, then a box with the correct class label renders over that object"
+          - "Given I lower the confidence threshold below a borderline detection's score, when I adjust the slider, then that box appears/disappears live without a new API call (client-side filtering of an already-fetched full detection set)"
+        test_sets:
+          unit:
+            - "test_confidence_slider_filters_detections_client_side_without_refetch (component test)"
+          integration:
+            - "test_infer_image_endpoint_returns_expected_detection_count_on_fixture_image (fixture_checkpoint_yolo_nano)"
+          e2e:
+            - "@critical e2e_upload_image_run_inference_see_overlay_boxes"
+
+      - id: US-061
+        title: "Video file inference"
+        priority: P1
+        story_points: 5
+        user_story:
+          as_a: "CV engineer"
+          i_want: "to upload a short video and see per-frame detections play back with overlays"
+          so_that: "I can evaluate temporal/tracking behavior, not just single frames"
+        tasks:
+          - "POST /models/{id}/infer/video (async job: runs frame-by-frame, stores per-frame detections)"
+          - "Video player component with overlay canvas synced to playback position"
+        acceptance_criteria:
+          - "Given fixture_video_clip, when inference completes, then scrubbing the video shows overlays that update in sync with the current frame"
+        test_sets:
+          unit:
+            - "test_overlay_canvas_syncs_to_video_currentTime (component test)"
+          integration:
+            - "test_infer_video_endpoint_produces_per_frame_detections_for_fixture_clip"
+          e2e:
+            - "e2e_upload_video_scrub_playback_overlays_update"
+
+      - id: US-062
+        title: "Live camera inference"
+        priority: P1
+        story_points: 5
+        user_story:
+          as_a: "CV engineer"
+          i_want: "to connect a webcam/USB camera and see live detections in real time"
+          so_that: "I can test the model in a realistic live scenario before deployment"
+        tasks:
+          - "Renderer-side getUserMedia camera capture + frame-sampling (e.g. every 200ms) sent to a lightweight streaming inference endpoint"
+          - "WebSocket-based streaming inference: POST frame -> receive detections -> render overlay on a <canvas> above the <video> element"
+          - "Camera device picker (for multi-camera systems)"
+        acceptance_criteria:
+          - "Given a connected webcam, when I click 'Start Live Inference', then overlays update on-screen at a usable frame rate (document the achieved FPS, don't silently degrade)"
+        test_sets:
+          unit:
+            - "test_frame_sampling_rate_configurable_and_defaults_correctly"
+          integration:
+            - "test_streaming_inference_websocket_handles_sequential_frames_without_memory_leak (soak test, N frames)"
+          e2e:
+            - "e2e_start_live_inference_with_mocked_camera_stream_shows_overlay (Playwright with a fake media device)"
+
+      - id: US-063
+        title: "Export inference results as new labeled data"
+        priority: P2
+        story_points: 3
+        user_story:
+          as_a: "CV engineer"
+          i_want: "to send high-confidence inference detections back into the labeling module as pre-labels"
+          so_that: "I can close the active-learning loop instead of re-labeling from scratch"
+        tasks:
+          - "POST /media/{id}/annotations/from-inference (bulk create annotations from a detection set, flagged is_model_generated=true)"
+          - "Visual distinction (dashed border) for model-generated vs. human-verified annotations in the labeling canvas"
+        acceptance_criteria:
+          - "Given inference results above my chosen confidence threshold, when I click 'Send to labeling', then those boxes appear pre-drawn in the labeling canvas, marked as unverified"
+        test_sets:
+          unit:
+            - "test_model_generated_annotations_render_with_distinct_style (component test)"
+          integration:
+            - "test_bulk_create_annotations_from_inference_respects_confidence_threshold"
+          e2e:
+            - "e2e_send_inference_results_to_labeling_and_see_prelabeled_boxes"
+
+    sprint_test_gate: "The live-camera soak test (US-062 integration) must run for at least 500 sequential frames in CI to catch memory leaks before this ships — this is the story most likely to have a slow leak that only shows up after real usage."
+
+  - id: SPRINT-7
+    name: "Benchmarking"
+    duration: "1 week"
+    epic: EPIC-07
+    sprint_goal: "Users can benchmark a registered model's speed/accuracy across export formats (ONNX, OpenVINO, TensorRT) and compare results across model versions over time."
+    stories:
+      - id: US-070
+        title: "Run Ultralytics benchmark mode on a registered model"
+        priority: P0
+        story_points: 5
+        user_story:
+          as_a: "CV engineer"
+          i_want: "to trigger a benchmark run that profiles my model across export formats"
+          so_that: "I know which export format to deploy for my target hardware"
+        tasks:
+          - "POST /models/{id}/benchmark -> Celery task wrapping ultralytics.utils.benchmarks.benchmark(...)"
+          - "Persist per-format results (mAP50-95, inference ms, model size) to a benchmark_results table"
+        acceptance_criteria:
+          - "Given a registered fixture checkpoint, when I run a benchmark, then results for at least ONNX are persisted with size, latency, and accuracy fields populated"
+        test_sets:
+          unit:
+            - "test_benchmark_result_schema_requires_size_latency_and_accuracy_fields"
+          integration:
+            - "test_run_benchmark_on_fixture_checkpoint_persists_onnx_results (fixture_checkpoint_yolo_nano, CI-fast subset of formats)"
+          e2e:
+            - "@critical e2e_trigger_benchmark_and_see_results_table_populate"
+
+      - id: US-071
+        title: "Benchmark comparison table across model versions"
+        priority: P1
+        story_points: 3
+        user_story:
+          as_a: "CV engineer"
+          i_want: "to see all benchmark runs for a project in one sortable table"
+          so_that: "I can pick the best speed/accuracy tradeoff without digging through individual run pages"
+        tasks:
+          - "GET /projects/{id}/benchmarks aggregating across model versions"
+          - "Sortable/filterable table UI (sort by latency, mAP, size)"
+        acceptance_criteria:
+          - "Given 3 benchmarked model versions, when I sort by inference latency ascending, then the fastest model appears first"
+        test_sets:
+          unit:
+            - "test_table_sort_by_latency_orders_rows_correctly (component test)"
+          integration:
+            - "test_aggregate_benchmarks_endpoint_returns_all_versions_for_project"
+          e2e:
+            - "e2e_sort_benchmark_table_by_latency"
+
+    sprint_test_gate: "Confirm benchmark CI runs use a reduced format set (e.g. ONNX only, skip TensorRT which needs specific hardware) — document which formats are CI-tested vs. manually verified on real hardware."
+
+  - id: SPRINT-8
+    name: "Differentiator Features (select highest-leverage subset)"
+    duration: "2 weeks"
+    epic: EPIC-08
+    sprint_goal: "Ship the highest-ROI advanced features identified in the architecture doc: active-learning queue, dataset health dashboard, and model card generation."
+    stories:
+      - id: US-080
+        title: "Active learning queue (low-confidence sample surfacing)"
+        priority: P1
+        story_points: 8
+        user_story:
+          as_a: "CV engineer with a limited labeling budget"
+          i_want: "the app to automatically surface unlabeled images where the current best model is least confident"
+          so_that: "my team labels the most valuable images first"
+        tasks:
+          - "After a training run completes, run inference on the unlabeled pool, rank by lowest max-confidence detection (or highest entropy for classification)"
+          - "'Suggested next to label' queue view, replacing/augmenting the plain media grid"
+        acceptance_criteria:
+          - "Given an unlabeled pool and a trained model, when ranking completes, then the queue is ordered with lowest-confidence images first"
+        test_sets:
+          unit:
+            - "test_confidence_ranking_sorts_ascending_by_max_detection_confidence"
+          integration:
+            - "test_active_learning_ranking_job_runs_after_training_completion_hook (fixture data)"
+          e2e:
+            - "e2e_view_suggested_labeling_queue_ordered_by_uncertainty"
+
+      - id: US-081
+        title: "Dataset health dashboard"
+        priority: P1
+        story_points: 5
+        user_story:
+          as_a: "CV engineer"
+          i_want: "a dashboard showing class imbalance, near-duplicate images, and unusually small/large bounding boxes"
+          so_that: "I can fix dataset problems before they silently hurt model quality"
+        tasks:
+          - "Class distribution bar chart"
+          - "Perceptual-hash based near-duplicate detection job"
+          - "Outlier bounding-box-size flagging (>2 std dev from class mean)"
+        acceptance_criteria:
+          - "Given a class-imbalanced dataset, when I open the dashboard, then the minority class is visually flagged"
+          - "Given two near-identical images in the set, when the duplicate scan runs, then both are flagged as a duplicate pair"
+        test_sets:
+          unit:
+            - "test_class_imbalance_flagging_threshold_logic"
+            - "test_perceptual_hash_correctly_flags_known_duplicate_pair (fixture images)"
+            - "test_bbox_outlier_detection_flags_boxes_beyond_2_std_dev"
+          integration:
+            - "test_dataset_health_scan_endpoint_returns_all_three_flag_types_for_fixture_dataset"
+          e2e:
+            - "e2e_open_dashboard_see_imbalance_and_duplicate_flags"
+
+      - id: US-082
+        title: "Auto-generated model card"
+        priority: P2
+        story_points: 3
+        user_story:
+          as_a: "CV engineer in a regulated environment"
+          i_want: "a generated model card (dataset version, hyperparameters, benchmark table, sample predictions) on model registration"
+          so_that: "I have an auditable artifact without manually writing documentation"
+        tasks:
+          - "Markdown/PDF generation service pulling from training_run, benchmark_results, and a handful of sample inference images"
+          - "Download button on the model registry page"
+        acceptance_criteria:
+          - "Given a registered model with benchmark results, when I click 'Generate model card', then a document downloads containing dataset version, hyperparameters, and the benchmark table"
+        test_sets:
+          unit:
+            - "test_model_card_template_includes_required_sections"
+          integration:
+            - "test_generate_model_card_for_fixture_model_produces_valid_pdf_or_md"
+          e2e:
+            - "e2e_generate_and_download_model_card"
+
+    sprint_test_gate: "This sprint is explicitly scoped down from the full section-5 idea list in the architecture doc — re-prioritize remaining ideas (review workflow, edge-deployment presets, plugin architecture, calibration tools) into a follow-up backlog rather than cramming them in here."
+
+  - id: SPRINT-9
+    name: "Hardening, Packaging & Release"
+    duration: "1.5 weeks"
+    epic: EPIC-09
+    sprint_goal: "The app is packaged as installable binaries for macOS/Windows/Linux, handles errors gracefully, and has baseline security review complete."
+    stories:
+      - id: US-090
+        title: "Electron packaging for macOS, Windows, Linux"
+        priority: P0
+        story_points: 5
+        user_story:
+          as_a: "CV engineer"
+          i_want: "a single installer for my OS"
+          so_that: "I don't need to manually set up Node/Python environments to use the app"
+        tasks:
+          - "electron-builder config for all 3 targets, bundling a Python runtime + dependencies (PyInstaller or a bundled venv) for the FastAPI backend"
+          - "Code signing setup (or documented as a follow-up if certs aren't available yet)"
+        acceptance_criteria:
+          - "Given a fresh machine with no Python/Node installed, when I run the installer, then the app launches and the backend health check passes"
+        test_sets:
+          unit: []
+          integration: []
+          e2e:
+            - "@critical e2e_install_and_launch_on_clean_vm_per_target_os (manual/CI matrix, one per OS)"
+          manual:
+            - "Verify installer on a clean VM for each of macOS, Windows, Linux"
+
+      - id: US-091
+        title: "Global error handling & crash reporting"
+        priority: P0
+        story_points: 3
+        user_story:
+          as_a: "user"
+          i_want: "a clear error message instead of a frozen or crashed app when something goes wrong"
+          so_that: "I can report issues meaningfully and not lose work"
+        tasks:
+          - "React error boundaries around each major module"
+          - "FastAPI global exception handler returning structured error responses"
+          - "Opt-in local crash log file (no telemetry without explicit consent)"
+        acceptance_criteria:
+          - "Given an unhandled exception in one module, when it occurs, then only that module shows an error state — the rest of the app remains usable"
+        test_sets:
+          unit:
+            - "test_error_boundary_isolates_failure_to_single_module (RTL, forced error)"
+            - "test_global_exception_handler_returns_structured_error_json"
+          integration: []
+          e2e:
+            - "e2e_forced_module_crash_does_not_take_down_whole_app"
+
+      - id: US-092
+        title: "Security review pass"
+        priority: P0
+        story_points: 3
+        user_story:
+          as_a: "engineering lead"
+          i_want: "a documented review of auth, file-path handling, and dependency vulnerabilities"
+          so_that: "we aren't shipping obvious security holes, especially around arbitrary file/YAML loading"
+        tasks:
+          - "Audit YAML loading uses yaml.safe_load, never yaml.load, everywhere"
+          - "Audit file upload/import paths for path traversal"
+          - "Run pip-audit / npm audit, resolve or document high-severity findings"
+        acceptance_criteria:
+          - "Given the audit checklist, when reviewed, then every item is either resolved or explicitly accepted-risk with a written rationale"
+        test_sets:
+          unit:
+            - "test_yaml_loader_rejects_unsafe_tags (regression test pinning safe_load usage)"
+            - "test_file_import_path_traversal_attempt_is_rejected"
+          integration: []
+          e2e: []
+
+    sprint_test_gate: "No story in this sprint is 'done' until the full regression suite (all prior sprints' @critical e2e tests) passes against the packaged installer, not just the dev server."
+
+########################################################################
+release_criteria:
+  description: "The backlog above constitutes a v1.0 release candidate once all sprints reach Definition of Done."
+  checklist:
+    - "All @critical-tagged e2e tests pass against the packaged app on all 3 target OSes"
+    - "Round-trip dataset export/import tests (COCO + YOLO) pass"
+    - "A full labeling -> augmentation -> training -> registry -> inference -> benchmark loop has been executed manually at least once on a real (non-fixture) dataset"
+    - "Security review checklist (US-092) fully resolved"
+    - "CHANGELOG covers all sprints"
+
+follow_up_backlog_seed:
+  description: "Deferred from EPIC-08 — groom into a v1.1 backlog using this same story/test-set format."
+  items:
+    - "Team annotation review workflow with accept/reject/comment + inter-annotator agreement scoring"
+    - "Edge/deployment target presets (Jetson, Coral, browser ONNX.js) tied to benchmarking"
+    - "Plugin architecture for adding new model families via a train/val/export/benchmark manifest"
+    - "Camera calibration & multi-camera sync tools"
+    - "Reproducibility snapshotting (git commit + dataset hash + environment capture per run)"
+    - "Remote/cluster GPU execution for training jobs (revisit open_questions_to_resolve_first)"

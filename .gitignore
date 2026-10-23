@@ -1,0 +1,38 @@
+# Node / JS
+node_modules/
+dist/
+build/
+.output/
+*.log
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+env/
+venv/
+*.egg-info/
+
+# Environment & Secrets
+.env
+.env.local
+
+# Databases & Media storage
+*.db
+*.sqlite
+*.sqlite3
+storage/
+
+# Electron / OS
+.DS_Store
+Thumbs.db
+out/
+
+# Playwright / E2E
+test-results/
+playwright-report/

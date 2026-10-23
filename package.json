@@ -1,0 +1,32 @@
+{
+  "name": "vision-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A unified desktop platform for CV data labeling, augmentation, training, benchmarking, and MLOps.",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n \"api,frontend,desktop\" -c \"cyan,blue,magenta\" \"npm run dev:api\" \"npm run dev:frontend\" \"npm run dev:desktop\"",
+    "dev:api": "python3 -m uvicorn services.api.main:app --reload --port 8000",
+    "dev:frontend": "npm --prefix apps/frontend run dev",
+    "dev:desktop": "npm --prefix apps/desktop run dev",
+    "build": "npm run build:frontend && npm run build:desktop",
+    "build:frontend": "npm --prefix apps/frontend run build",
+    "build:desktop": "npm --prefix apps/desktop run build",
+    "test": "npm run test:backend && npm run test:frontend",
+    "test:backend": "PYTHONPATH=. .venv/bin/pytest services/api/tests",
+    "test:frontend": "npm --prefix apps/frontend run test",
+    "test:e2e": "npx tsx tests/e2e/run-smoke-test.ts && npx tsx tests/e2e/run-sprint1-e2e.ts && npx tsx tests/e2e/run-sprint2-e2e.ts && npx tsx tests/e2e/run-sprint3-e2e.ts",
+    "lint": "npm run lint:frontend && python3 -m ruff check services/api",
+    "db:migrate": "alembic -c infra/alembic.ini upgrade head",
+    "db:seed": "python3 infra/seed.py"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.0",
+    "concurrently": "^9.1.0",
+    "prettier": "^3.4.2",
+    "tsx": "^4.23.11"
+  }
+}
