@@ -327,3 +327,234 @@ async def test_review_workflow_api(client: AsyncClient, db_session: AsyncSession
     items = queue_res.json()
     assert len(items) >= 1
     assert items[0]["review_status"] == "changes_requested"
+
+
+# --- F1: SAM 2 Auto-Segmentation Tests ---
+
+@pytest.mark.asyncio
+async def test_sam_mask_to_polygon_simplification_reduces_vertex_count():
+    import numpy as np
+    import cv2
+    from services.api.services.sam_service import mask_to_polygons
+
+    # Create a dense circle mask
+    mask = np.zeros((300, 300), dtype=np.uint8)
+    cv2.circle(mask, (150, 150), 80, 255, -1)
+
+    # Low tolerance vs high tolerance
+    fine_polys = mask_to_polygons(mask, tolerance=0.5)
+    coarse_polys = mask_to_polygons(mask, tolerance=4.0)
+
+    assert len(fine_polys) == 1
+    assert len(coarse_polys) == 1
+    fine_count = len(fine_polys[0])
+    coarse_count = len(coarse_polys[0])
+
+    # Douglas-Peucker simplification should significantly reduce vertices
+    assert coarse_count < fine_count
+    assert coarse_count >= 3
+
+
+@pytest.mark.asyncio
+async def test_sam_predict_endpoint(client: AsyncClient, db_session: AsyncSession):
+    proj = Project(user_id="u1", name="SAM Project", task_type="segmentation")
+    db_session.add(proj)
+    await db_session.flush()
+
+    media = MediaAsset(project_id=proj.id, filename="sam_test.jpg", file_path="/tmp/sam_test.jpg", width=400, height=400)
+    db_session.add(media)
+    await db_session.commit()
+
+    res = await client.post(
+        f"/media/{media.id}/sam/predict",
+        json={"points": [[200, 200]], "labels": [1], "tolerance": 2.0},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert len(data["polygons"]) >= 1
+    assert len(data["polygons"][0]) >= 3
+    assert data["area"] > 0
+    assert "x" in data["bbox"]
+
+
+# --- F5: Explainability & Grad-CAM Tests ---
+
+@pytest.mark.asyncio
+async def test_saliency_and_explainability(client: AsyncClient):
+    from services.api.services.saliency_service import GradCAMService
+
+    service = GradCAMService(target_layer="backbone.cv3")
+    assert service.get_target_layer() == "backbone.cv3"
+
+    res = service.compute_saliency(image_path="/tmp/non_existent.jpg")
+    assert res["cam_type"] == "GradCAM"
+    assert res["image_width"] == 640
+    assert res["image_height"] == 480
+    assert res["base64_overlay"].startswith("data:image/png;base64,")
+
+    # API Endpoint test
+    api_res = await client.post(
+        "/models/dummy_model/explain",
+        json={"target_class": "vehicle", "layer": "backbone.cv3"},
+    )
+    assert api_res.status_code == 200
+    data = api_res.json()
+    assert data["cam_type"] == "GradCAM"
+    assert data["target_layer"] == "backbone.cv3"
+
+
+# --- F2: Video Label Propagation Tests ---
+
+@pytest.mark.asyncio
+async def test_video_box_propagation(client: AsyncClient, db_session: AsyncSession):
+    from services.api.services.video_tracking_service import VideoTrackingService
+
+    tracker = VideoTrackingService(tracker_type="csrt")
+    annots = [
+        {"id": "a1", "bbox": {"x": 100, "y": 100, "w": 40, "h": 40}, "project_class_id": "c1", "vx": 3.0, "vy": 1.0},
+        {"id": "a2", "bbox": {"x": 200, "y": 200, "w": 50, "h": 50}, "project_class_id": "c2", "vx": -2.0, "vy": 0.0},
+    ]
+
+    # Propagate 5 frames
+    propagated = tracker.propagate_boxes(start_frame=0, end_frame=5, source_annotations=annots)
+    assert len(propagated) == 10  # 2 boxes * 5 frames
+    assert all(p["is_propagated"] is True for p in propagated)
+    assert all(p["propagation_source_frame"] == 0 for p in propagated)
+
+    # Frame 1 vs Frame 5 displacement
+    f1 = [p for p in propagated if p["frame_index"] == 1 and p["project_class_id"] == "c1"][0]
+    f5 = [p for p in propagated if p["frame_index"] == 5 and p["project_class_id"] == "c1"][0]
+    assert f5["bbox"]["x"] > f1["bbox"]["x"]
+
+    # API endpoint test
+    proj = Project(user_id="u1", name="Video Project", task_type="detection")
+    db_session.add(proj)
+    await db_session.flush()
+
+    media = MediaAsset(project_id=proj.id, filename="video_frame0.jpg", file_path="/tmp/f0.jpg")
+    db_session.add(media)
+    await db_session.commit()
+
+    api_res = await client.post(
+        f"/media/video/{media.id}/propagate",
+        json={"start_frame": 0, "end_frame": 3, "tracker": "csrt"},
+    )
+    assert api_res.status_code == 200
+    data = api_res.json()
+    assert data["propagated_count"] > 0
+
+
+# --- F14: RTSP / IP Camera Connector Tests ---
+
+@pytest.mark.asyncio
+async def test_camera_rtsp_and_snapshots(client: AsyncClient, db_session: AsyncSession):
+    from services.api.services.camera_service import CameraService
+
+    # 1. URL validation
+    assert CameraService.validate_stream_url("rtsp://admin:pass@192.168.1.50:554/stream1") is True
+    assert CameraService.validate_stream_url("rtsps://camera.local:322/live") is True
+    assert CameraService.validate_stream_url("http://192.168.1.100/mjpg/video.mjpg") is True
+    assert CameraService.validate_stream_url("ftp://192.168.1.50/file.mp4") is False
+    assert CameraService.validate_stream_url("invalid_url") is False
+
+    # 2. Credential encryption
+    enc = CameraService.encrypt_credential("secret_password_123")
+    assert enc != "secret_password_123"
+    assert len(enc) == 64
+
+    # 3. Create camera in project
+    proj = Project(user_id="u1", name="Camera Project", task_type="detection")
+    db_session.add(proj)
+    await db_session.commit()
+
+    res = await client.post(
+        f"/projects/{proj.id}/cameras",
+        json={
+            "name": "Entrance IP Camera",
+            "rtsp_url": "rtsp://192.168.1.120:554/ch0",
+            "username": "admin",
+            "password": "camera_password_xyz",
+        },
+    )
+    assert res.status_code == 201
+    cam_id = res.json()["id"]
+    assert res.json()["has_credentials"] is True
+
+    # 4. List cameras
+    list_res = await client.get(f"/projects/{proj.id}/cameras")
+    assert list_res.status_code == 200
+    assert len(list_res.json()) >= 1
+
+    # 5. Grab snapshot
+    snap_res = await client.post(f"/cameras/{cam_id}/snapshot")
+    assert snap_res.status_code == 200
+    snap_data = snap_res.json()
+    assert snap_data["media_id"] is not None
+    assert snap_data["width"] > 0
+
+
+# --- F9: Edge Deploy Preset Generator Tests ---
+
+@pytest.mark.asyncio
+async def test_edge_export_presets(client: AsyncClient):
+    from services.api.services.edge_export_service import EdgeExportService
+
+    presets = EdgeExportService.list_presets()
+    preset_ids = [p["preset_id"] for p in presets]
+    assert "jetson_orin" in preset_ids
+    assert "coral_edge_tpu" in preset_ids
+    assert "ncs2_openvino" in preset_ids
+    assert "browser_onnx" in preset_ids
+
+    readme = EdgeExportService.generate_deploy_readme("jetson_orin", "yolov8_traffic")
+    assert "NVIDIA Jetson Orin" in readme
+    assert "infer_sample.py" in readme
+
+    # API Endpoints
+    list_res = await client.get("/models/edge-presets")
+    assert list_res.status_code == 200
+    assert len(list_res.json()) >= 4
+
+    export_res = await client.post(
+        "/models/dummy_model_v1/export/edge",
+        json={"target_preset": "jetson_orin"},
+    )
+    assert export_res.status_code == 200
+    bundle = export_res.json()
+    assert bundle["format"] == "engine"
+    assert "infer_sample.py" in bundle["readme_md"]
+    assert "run_inference" in bundle["infer_script_py"]
+
+
+# --- F4: Hyperparameter Search Optuna Tests ---
+
+@pytest.mark.asyncio
+async def test_hyperparameter_search_service(client: AsyncClient, db_session: AsyncSession):
+    from services.api.services.optuna_service import LocalHyperparameterSearchService
+
+    svc = LocalHyperparameterSearchService()
+    search_space = {"lr": [1e-4, 1e-2], "batch": [8, 16, 32], "momentum": [0.85, 0.95]}
+
+    params = svc.sample_parameters(search_space)
+    assert 1e-4 <= params["lr"] <= 1e-2
+    assert params["batch"] in [8, 16, 32]
+    assert 0.85 <= params["momentum"] <= 0.95
+
+    # API Workflow
+    proj = Project(user_id="u1", name="HP Project", task_type="detection")
+    db_session.add(proj)
+    await db_session.commit()
+
+    create_res = await client.post(
+        f"/projects/{proj.id}/hp-searches",
+        json={"search_space": search_space, "n_trials": 5, "maximize_metric": "val/mAP50"},
+    )
+    assert create_res.status_code == 201
+    search_id = create_res.json()["search_id"]
+
+    status_res = await client.get(f"/hp-searches/{search_id}/status")
+    assert status_res.status_code == 200
+    data = status_res.json()
+    assert data["completed_trials"] >= 1
+    assert data["best_params"] is not None
+

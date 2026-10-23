@@ -203,3 +203,145 @@ export const fetchReviewQueue = (projectId: string) =>
   req<{ media_id: string; filename: string; annotation_status: string; review_status: string; review_notes?: string }[]>(
     `/projects/${projectId}/review-queue`
   );
+
+// --- F1 SAM 2 Auto-Segmentation ---
+export interface SamPredictResponse {
+  polygons: [number, number][][];
+  scores: number[];
+  mask_rle?: string;
+  area: number;
+  bbox: { x: number; y: number; w: number; h: number };
+}
+export const predictSam = (
+  mediaId: string,
+  points: [number, number][],
+  labels: number[],
+  boxHint?: [number, number, number, number],
+  tolerance = 1.5
+) =>
+  req<SamPredictResponse>(`/media/${mediaId}/sam/predict`, {
+    method: 'POST',
+    body: JSON.stringify({ points, labels, box_hint: boxHint, tolerance }),
+  });
+
+// --- F5 Explainability / Grad-CAM ---
+export interface ExplainResponse {
+  cam_type: string;
+  target_layer: string;
+  target_class: string;
+  image_width: number;
+  image_height: number;
+  base64_overlay: string;
+  heatmap_url: string;
+}
+export const explainModelPrediction = (
+  modelId: string,
+  imageId?: string,
+  targetClass?: string,
+  layer?: string
+) =>
+  req<ExplainResponse>(`/models/${modelId}/explain`, {
+    method: 'POST',
+    body: JSON.stringify({ image_id: imageId, target_class: targetClass, layer }),
+  });
+
+// --- F2 Video Propagation ---
+export interface VideoPropagateResponse {
+  task_id: string;
+  propagated_count: number;
+  annotations: any[];
+}
+export const propagateVideoAnnotations = (
+  mediaId: string,
+  startFrame: number,
+  endFrame: number,
+  annotationIds: string[] = [],
+  tracker = 'csrt'
+) =>
+  req<VideoPropagateResponse>(`/media/video/${mediaId}/propagate`, {
+    method: 'POST',
+    body: JSON.stringify({
+      start_frame: startFrame,
+      end_frame: endFrame,
+      annotation_ids: annotationIds,
+      tracker,
+    }),
+  });
+
+// --- F14 RTSP / IP Camera Connector ---
+export interface CameraModel {
+  id: string;
+  project_id: string;
+  name: string;
+  rtsp_url: string;
+  has_credentials: boolean;
+  last_snapshot_at?: string;
+  created_at: string;
+}
+export const listCameras = (projectId: string) =>
+  req<CameraModel[]>(`/projects/${projectId}/cameras`);
+export const createCamera = (
+  projectId: string,
+  data: { name: string; rtsp_url: string; username?: string; password?: string }
+) =>
+  req<CameraModel>(`/projects/${projectId}/cameras`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+export const grabCameraSnapshot = (cameraId: string) =>
+  req<{ camera_id: string; media_id: string; snapshot_path: string; width: number; height: number }>(
+    `/cameras/${cameraId}/snapshot`,
+    { method: 'POST' }
+  );
+
+// --- F9 Edge Deploy Preset Generator ---
+export interface EdgePreset {
+  preset_id: string;
+  target_name: string;
+  format: string;
+  device: string;
+  runtime: string;
+  package: string;
+}
+export interface EdgeExportBundle {
+  model_id: string;
+  preset_id: string;
+  target_name: string;
+  format: string;
+  readme_md: string;
+  infer_script_py: string;
+  config: any;
+  bundle_status: string;
+}
+export const fetchEdgePresets = () => req<EdgePreset[]>(`/models/edge-presets`);
+export const exportEdgePreset = (modelId: string, targetPreset: string) =>
+  req<EdgeExportBundle>(`/models/${modelId}/export/edge`, {
+    method: 'POST',
+    body: JSON.stringify({ target_preset: targetPreset }),
+  });
+
+// --- F4 Hyperparameter Search (Optuna) ---
+export interface HPSearchData {
+  search_id: string;
+  project_id: string;
+  status: string;
+  completed_trials: number;
+  total_trials: number;
+  maximize_metric: string;
+  best_params?: Record<string, any>;
+  best_value?: number;
+  trials: { trial_id: number; params: Record<string, any>; value: number; epoch: number }[];
+}
+export const startHPSearch = (
+  projectId: string,
+  searchSpace: Record<string, any>,
+  nTrials = 10,
+  maximizeMetric = 'val/mAP50'
+) =>
+  req<HPSearchData>(`/projects/${projectId}/hp-searches`, {
+    method: 'POST',
+    body: JSON.stringify({ search_space: searchSpace, n_trials: nTrials, maximize_metric: maximizeMetric }),
+  });
+export const fetchHPSearchStatus = (searchId: string) =>
+  req<HPSearchData>(`/hp-searches/${searchId}/status`);
+

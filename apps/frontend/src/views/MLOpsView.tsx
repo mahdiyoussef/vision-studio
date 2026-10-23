@@ -5,7 +5,9 @@ import { Button } from '@/components/ui/button';
 import { DatasetVersions } from '@/components/datasets/DatasetVersions';
 import { DatasetHealth } from '@/components/health/DatasetHealth';
 import { ConfusionMatrixModal } from '@/components/training/ConfusionMatrixModal';
-import { BarChart3, GitCompare, Package, Rocket, KeyRound, Table, RotateCcw } from 'lucide-react';
+import { ExplainabilityModal } from '@/components/training/ExplainabilityModal';
+import { EdgeExportModal } from '@/components/training/EdgeExportModal';
+import { BarChart3, GitCompare, Package, Rocket, KeyRound, Table, RotateCcw, Sparkles, Cpu } from 'lucide-react';
 
 export const MLOpsView: React.FC<{ projectId?: string }> = ({ projectId }) => {
   const [runs, setRuns] = useState<any[]>([]);
@@ -16,6 +18,8 @@ export const MLOpsView: React.FC<{ projectId?: string }> = ({ projectId }) => {
   const [usage, setUsage] = useState<any>(null);
   const [apiKey, setApiKey] = useState('');
   const [viewingMatrixRun, setViewingMatrixRun] = useState<any | null>(null);
+  const [explainingModelId, setExplainingModelId] = useState<string | null>(null);
+  const [edgeExportModelId, setEdgeExportModelId] = useState<string | null>(null);
 
   const load = async () => {
     if (!projectId) return;
@@ -115,6 +119,24 @@ export const MLOpsView: React.FC<{ projectId?: string }> = ({ projectId }) => {
                 <span className={`px-1.5 py-0.5 rounded border text-[10px] ${m.stage === 'Production' ? 'text-emerald-400 border-emerald-500/40' : m.stage === 'Staging' ? 'text-amber-400 border-amber-500/40' : 'text-slate-400 border-slate-700'}`}>{m.stage || 'unregistered'}</span>
                 <span className="font-mono text-slate-500">{m.training_run_id.slice(0, 8)}</span>
                 <span className="ml-auto flex gap-1">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-6 text-[10px] text-indigo-400 border-indigo-500/30 hover:bg-indigo-500/10"
+                    onClick={() => setExplainingModelId(m.id)}
+                    title="Grad-CAM Saliency & Heatmap Explainability (F5)"
+                  >
+                    <Sparkles className="h-2.5 w-2.5 mr-0.5" /> Explain
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-6 text-[10px] text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/10"
+                    onClick={() => setEdgeExportModelId(m.id)}
+                    title="Edge Accelerator Preset Generator (F9)"
+                  >
+                    <Cpu className="h-2.5 w-2.5 mr-0.5" /> Edge
+                  </Button>
                   <Button size="sm" className="h-6 text-[10px]" onClick={() => doStage(m.id, 'Staging')}>Stage</Button>
                   <Button size="sm" className="h-6 text-[10px] bg-emerald-600 text-white" onClick={() => doStage(m.id, 'Production')}>Promote</Button>
                   <Button size="sm" className="h-6 text-[10px]" onClick={() => doStage(m.id, 'Archived')}>Archive</Button>
@@ -152,6 +174,20 @@ export const MLOpsView: React.FC<{ projectId?: string }> = ({ projectId }) => {
           runName={viewingMatrixRun.name}
           isOpen={!!viewingMatrixRun}
           onClose={() => setViewingMatrixRun(null)}
+        />
+      )}
+
+      {explainingModelId && (
+        <ExplainabilityModal
+          modelId={explainingModelId}
+          onClose={() => setExplainingModelId(null)}
+        />
+      )}
+
+      {edgeExportModelId && (
+        <EdgeExportModal
+          modelId={edgeExportModelId}
+          onClose={() => setEdgeExportModelId(null)}
         />
       )}
     </div>

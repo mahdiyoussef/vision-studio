@@ -260,6 +260,20 @@ class ReviewRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
 
 
+class CameraRecord(Base):
+    __tablename__ = "cameras"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    rtsp_url: Mapped[str] = mapped_column(String(512), nullable=False)
+    username_enc: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    password_enc: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    last_snapshot_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+
+
+
 
 
 

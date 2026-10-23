@@ -528,3 +528,119 @@ class ReviewResponse(BaseModel):
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+# --- SAM, Explainability, Video Tracking, RTSP Camera, Edge Export & HP Search Schemas ---
+
+class SamPredictRequest(BaseModel):
+    points: List[List[float]] = Field(default_factory=list)
+    labels: List[int] = Field(default_factory=list)
+    box_hint: Optional[List[float]] = None
+    tolerance: float = 1.5
+
+
+class SamPredictResponse(BaseModel):
+    polygons: List[List[List[float]]]
+    scores: List[float]
+    mask_rle: Optional[str] = None
+    area: float
+    bbox: Dict[str, float]
+
+
+class ExplainRequest(BaseModel):
+    image_id: Optional[str] = None
+    target_class: Optional[str] = None
+    layer: Optional[str] = None
+
+
+class ExplainResponse(BaseModel):
+    cam_type: str
+    target_layer: str
+    target_class: str
+    image_width: int
+    image_height: int
+    base64_overlay: str
+    heatmap_url: str
+
+
+class VideoPropagateRequest(BaseModel):
+    start_frame: int = 0
+    end_frame: int = 5
+    annotation_ids: List[str] = Field(default_factory=list)
+    tracker: str = "csrt"
+
+
+class VideoPropagateResponse(BaseModel):
+    task_id: str
+    propagated_count: int
+    annotations: List[Dict[str, Any]]
+
+
+class CameraCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+    rtsp_url: str = Field(..., min_length=5)
+    username: Optional[str] = None
+    password: Optional[str] = None
+
+
+class CameraResponse(BaseModel):
+    id: str
+    project_id: str
+    name: str
+    rtsp_url: str
+    has_credentials: bool = False
+    last_snapshot_at: Optional[datetime] = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class CameraSnapshotResponse(BaseModel):
+    camera_id: str
+    media_id: str
+    snapshot_path: str
+    width: int
+    height: int
+
+
+class EdgePresetResponse(BaseModel):
+    preset_id: str
+    target_name: str
+    format: str
+    device: str
+    runtime: str
+    package: str
+
+
+class EdgeExportRequest(BaseModel):
+    target_preset: str = "jetson_orin"
+
+
+class EdgeExportResponse(BaseModel):
+    model_id: str
+    preset_id: str
+    target_name: str
+    format: str
+    readme_md: str
+    infer_script_py: str
+    config: Dict[str, Any]
+    bundle_status: str
+
+
+class HPSearchCreate(BaseModel):
+    search_space: Dict[str, Any]
+    n_trials: int = 10
+    maximize_metric: str = "val/mAP50"
+
+
+class HPSearchResponse(BaseModel):
+    search_id: str
+    project_id: str
+    status: str
+    completed_trials: int
+    total_trials: int
+    maximize_metric: str
+    best_params: Optional[Dict[str, Any]] = None
+    best_value: Optional[float] = None
+    trials: List[Dict[str, Any]] = Field(default_factory=list)
+

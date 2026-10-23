@@ -6,7 +6,8 @@ import { AutoLabelPanel } from '@/components/annotation/AutoLabelPanel';
 import { ClassSelector } from '@/components/annotation/ClassSelector';
 import { ExportDatasetModal } from '@/components/annotation/ExportDatasetModal';
 import { QualityLinterModal } from '@/components/annotation/QualityLinterModal';
-import { importExternalAnnotations } from '@/api/studioApi';
+import { CameraManagerModal } from '@/components/annotation/CameraManagerModal';
+import { importExternalAnnotations, predictSam } from '@/api/studioApi';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -22,6 +23,8 @@ import {
   ArrowLeft,
   ShieldAlert,
   FileCode,
+  Wand2,
+  Video,
 } from 'lucide-react';
 
 interface LabelingStudioViewProps {
@@ -46,10 +49,38 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
   // Export & Linter Modals
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isLinterModalOpen, setIsLinterModalOpen] = useState(false);
+  const [isCameraModalOpen, setIsCameraModalOpen] = useState(false);
+  const [isSamRunning, setIsSamRunning] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const annotationFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const activeMedia = mediaAssets[activeMediaIndex] || null;
+
+  const handleRunSamWand = async () => {
+    if (!activeMedia) return;
+    setIsSamRunning(true);
+    try {
+      const imgW = activeMedia.width || 640;
+      const imgH = activeMedia.height || 480;
+      const res = await predictSam(activeMedia.id, [[imgW / 2, imgH / 2]], [1]);
+      if (res.polygons && res.polygons.length > 0) {
+        const poly = res.polygons[0];
+        const newAnn: CanvasAnnotation = {
+          id: `sam_${Date.now()}`,
+          project_class_id: activeClassId,
+          annotation_type: 'polygon',
+          coordinates: { points: poly.map(([x, y]) => ({ x, y })) },
+          bbox: res.bbox,
+          area: res.area,
+        };
+        setAnnotations((prev) => [...prev, newAnn]);
+      }
+    } catch (err) {
+      console.error('SAM 2 prediction failed:', err);
+    } finally {
+      setIsSamRunning(false);
+    }
+  };
 
   const loadMedia = async () => {
     setIsLoadingMedia(true);
@@ -301,6 +332,28 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
             <Button
               variant="outline"
               size="sm"
+              onClick={handleRunSamWand}
+              disabled={isSamRunning || !activeMedia}
+              className="border-indigo-500/30 text-indigo-400 hover:bg-indigo-500/10 text-xs"
+              title="SAM 2: Auto-Segment foreground object at center"
+            >
+              <Wand2 className={`h-3.5 w-3.5 mr-1 ${isSamRunning ? 'animate-spin' : ''}`} />
+              {isSamRunning ? 'Segmenting...' : 'SAM 2 Auto-Seg'}
+            </Button>
+
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setIsCameraModalOpen(true)}
+              className="border-sky-500/30 text-sky-400 hover:bg-sky-500/10 text-xs"
+              title="Connect RTSP / IP Camera and grab frames"
+            >
+              <Video className="h-3.5 w-3.5 mr-1" /> RTSP Cameras
+            </Button>
+
+            <Button
+              variant="outline"
+              size="sm"
               onClick={() => setIsLinterModalOpen(true)}
               className="border-amber-500/30 text-amber-400 hover:bg-amber-500/10 text-xs"
               title="Audit dataset annotations for bugs and noise"
@@ -373,6 +426,16 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
         isOpen={isLinterModalOpen}
         onClose={() => setIsLinterModalOpen(false)}
       />
+
+      {isCameraModalOpen && (
+        <CameraManagerModal
+          projectId={project.id}
+          onClose={() => setIsCameraModalOpen(false)}
+          onSnapshotCaptured={async () => {
+            await loadMedia();
+          }}
+        />
+      )}
     </div>
   );
 };

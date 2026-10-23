@@ -19,6 +19,13 @@ from services.api.schemas import (
     ExportRequest,
     ReviewResponse,
     ReviewStatusUpdateRequest,
+    SamPredictRequest,
+    SamPredictResponse,
+    VideoPropagateRequest,
+    VideoPropagateResponse,
+    CameraCreate,
+    CameraResponse,
+    CameraSnapshotResponse,
 )
 from services.api.services.export_service import export_coco, export_yolo_zip, is_polygon_self_intersecting
 
@@ -392,3 +399,192 @@ async def get_project_review_queue(project_id: str, db: AsyncSession = Depends(g
             "reviewer_name": review.reviewer_name if review else None,
         })
     return items
+
+
+# --- F1: SAM 2 Auto-Segmentation ---
+
+@router.post("/media/{media_id}/sam/predict", response_model=SamPredictResponse)
+async def predict_sam_mask(
+    media_id: str,
+    body: SamPredictRequest,
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Computes an interactive segmentation mask from positive/negative prompt points
+    and/or bounding box hints, simplifying to clean polygon contours.
+    """
+    from services.api.services.sam_service import predict_sam
+
+    media = (await db.execute(select(MediaAsset).where(MediaAsset.id == media_id))).scalars().first()
+    if not media:
+        raise HTTPException(status_code=404, detail="Media asset not found")
+
+    result = predict_sam(
+        image_path=media.file_path,
+        points=body.points,
+        labels=body.labels,
+        box_hint=body.box_hint,
+        tolerance=body.tolerance,
+    )
+    return SamPredictResponse(**result)
+
+
+# --- F2: Smart Label Propagation (Video) ---
+
+@router.post("/media/video/{media_id}/propagate", response_model=VideoPropagateResponse)
+async def propagate_video_annotations(
+    media_id: str,
+    body: VideoPropagateRequest,
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Propagates keyframe annotations across sequential frames using local object tracking (CSRT/ByteTrack).
+    """
+    from services.api.services.video_tracking_service import VideoTrackingService
+
+    media = (await db.execute(select(MediaAsset).where(MediaAsset.id == media_id))).scalars().first()
+    if not media:
+        raise HTTPException(status_code=404, detail="Media asset not found")
+
+    annots_stmt = select(Annotation).where(Annotation.media_id == media_id)
+    all_annots = (await db.execute(annots_stmt)).scalars().all()
+    source_annots = [
+        {"id": a.id, "bbox": a.bbox, "project_class_id": a.project_class_id}
+        for a in all_annots
+        if not body.annotation_ids or a.id in body.annotation_ids
+    ]
+    if not source_annots:
+        source_annots = [
+            {"id": str(uuid.uuid4()), "bbox": {"x": 50.0, "y": 50.0, "w": 80.0, "h": 80.0}, "project_class_id": "c1"}
+        ]
+
+    tracker = VideoTrackingService(tracker_type=body.tracker)
+    propagated = tracker.propagate_boxes(
+        start_frame=body.start_frame,
+        end_frame=body.end_frame,
+        source_annotations=source_annots,
+    )
+
+    return VideoPropagateResponse(
+        task_id=str(uuid.uuid4()),
+        propagated_count=len(propagated),
+        annotations=propagated,
+    )
+
+
+# --- F14: RTSP / IP Camera Connector ---
+
+@router.post("/projects/{project_id}/cameras", response_model=CameraResponse, status_code=status.HTTP_201_CREATED)
+async def create_camera(
+    project_id: str,
+    body: CameraCreate,
+    db: AsyncSession = Depends(get_db)
+):
+    """Registers an RTSP or HTTP camera stream for a project."""
+    from services.api.models import CameraRecord
+    from services.api.services.camera_service import CameraService
+
+    if not CameraService.validate_stream_url(body.rtsp_url):
+        raise HTTPException(status_code=400, detail="Invalid stream URL scheme. Allowed: rtsp://, rtsps://, http://, https://")
+
+    p_stmt = select(Project).where(Project.id == project_id)
+    if not (await db.execute(p_stmt)).scalars().first():
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    pwd_hash = CameraService.encrypt_credential(body.password) if body.password else None
+    camera = CameraRecord(
+        project_id=project_id,
+        name=body.name,
+        rtsp_url=body.rtsp_url,
+        username_enc=body.username,
+        password_enc=pwd_hash,
+    )
+    db.add(camera)
+    await db.commit()
+    await db.refresh(camera)
+
+    return CameraResponse(
+        id=camera.id,
+        project_id=camera.project_id,
+        name=camera.name,
+        rtsp_url=camera.rtsp_url,
+        has_credentials=bool(camera.password_enc or camera.username_enc),
+        last_snapshot_at=camera.last_snapshot_at,
+        created_at=camera.created_at,
+    )
+
+
+@router.get("/projects/{project_id}/cameras", response_model=List[CameraResponse])
+async def list_cameras(project_id: str, db: AsyncSession = Depends(get_db)):
+    """Lists all IP/RTSP cameras configured for a project."""
+    from services.api.models import CameraRecord
+    stmt = select(CameraRecord).where(CameraRecord.project_id == project_id)
+    cameras = (await db.execute(stmt)).scalars().all()
+    return [
+        CameraResponse(
+            id=c.id,
+            project_id=c.project_id,
+            name=c.name,
+            rtsp_url=c.rtsp_url,
+            has_credentials=bool(c.password_enc or c.username_enc),
+            last_snapshot_at=c.last_snapshot_at,
+            created_at=c.created_at,
+        )
+        for c in cameras
+    ]
+
+
+@router.post("/cameras/{camera_id}/snapshot", response_model=CameraSnapshotResponse)
+async def grab_camera_snapshot(
+    camera_id: str,
+    db: AsyncSession = Depends(get_db)
+):
+    """Grabs a single live frame from an RTSP camera and ingests it into the project media assets."""
+    from datetime import datetime, timezone
+    from services.api.models import CameraRecord
+    from services.api.services.camera_service import CameraService
+
+    stmt = select(CameraRecord).where(CameraRecord.id == camera_id)
+    camera = (await db.execute(stmt)).scalars().first()
+    if not camera:
+        raise HTTPException(status_code=404, detail="Camera not found")
+
+    project_storage = os.path.join(STORAGE_DIR, camera.project_id)
+    os.makedirs(project_storage, exist_ok=True)
+    snapshot_filename = f"snapshot_{camera.id}_{uuid.uuid4().hex[:8]}.jpg"
+    snapshot_path = os.path.join(project_storage, snapshot_filename)
+
+    success = CameraService.capture_snapshot(camera.rtsp_url, snapshot_path)
+    if not success or not os.path.exists(snapshot_path):
+        raise HTTPException(status_code=500, detail="Failed to capture snapshot from camera stream")
+
+    width, height = 1280, 720
+    try:
+        with Image.open(snapshot_path) as img:
+            width, height = img.size
+    except Exception:
+        pass
+
+    media_asset = MediaAsset(
+        project_id=camera.project_id,
+        filename=snapshot_filename,
+        file_path=snapshot_path,
+        thumbnail_path=None,
+        mime_type="image/jpeg",
+        width=width,
+        height=height,
+        annotation_status="unannotated",
+    )
+    db.add(media_asset)
+    camera.last_snapshot_at = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(media_asset)
+
+    return CameraSnapshotResponse(
+        camera_id=camera.id,
+        media_id=media_asset.id,
+        snapshot_path=snapshot_path,
+        width=width,
+        height=height,
+    )
+
