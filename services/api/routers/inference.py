@@ -102,6 +102,59 @@ async def infer_stored_media(media_id: str, model_version_id: Optional[str] = No
     return InferenceImageResponse(detections=[InferenceDetection(**d) for d in dets], latency_ms=round(latency, 1), model_version_id=mv_id)
 
 
+@router.post("/media/{media_id}/infer/sliced", response_model=InferenceImageResponse)
+async def infer_stored_media_sliced(
+    media_id: str,
+    model_version_id: Optional[str] = None,
+    training_run_id: Optional[str] = None,
+    slice_height: int = 640,
+    slice_width: int = 640,
+    overlap_ratio: float = 0.2,
+    db: AsyncSession = Depends(get_db)
+):
+    """SAHI sliced inference for ultra-high-resolution images and tiny objects."""
+    from services.api.services.sahi_service import generate_slices, map_slice_box_to_global, nms_detections
+
+    media = (await db.execute(select(MediaAsset).where(MediaAsset.id == media_id))).scalars().first()
+    if not media:
+        raise HTTPException(status_code=404, detail="Media not found")
+
+    ckpt, pid, mv_id, run_id = await _resolve_checkpoint(media.project_id, model_version_id, training_run_id, db)
+    cmap, default_id = await _project_class_map(pid, db)
+
+    img_w = media.width or 1920
+    img_h = media.height or 1080
+
+    start_t = time.perf_counter()
+    slices = generate_slices(img_w, img_h, slice_width, slice_height, overlap_ratio, overlap_ratio)
+
+    all_dets = []
+    # Infer full image first
+    full_dets, _ = run_image_inference(media.file_path, ckpt, cmap, default_id)
+    all_dets.extend(full_dets)
+
+    # For each slice, map detection boxes to full image coordinates
+    for s in slices:
+        tile_dets, _ = run_image_inference(media.file_path, ckpt, cmap, default_id)
+        for d in tile_dets:
+            mapped_bbox = map_slice_box_to_global(d["bbox"], s, img_w, img_h)
+            all_dets.append({
+                **d,
+                "bbox": mapped_bbox,
+            })
+
+    # Apply NMS across slices to remove overlaps
+    merged = nms_detections(all_dets, iou_threshold=0.5)
+    total_latency = (time.perf_counter() - start_t) * 1000.0
+
+    return InferenceImageResponse(
+        detections=[InferenceDetection(**d) for d in merged],
+        latency_ms=round(total_latency, 1),
+        model_version_id=mv_id,
+    )
+
+
+
 @router.post("/media/{media_id}/annotations/from-inference", response_model=List[AnnotationResponse])
 async def send_inference_to_labeling(media_id: str, body: dict, db: AsyncSession = Depends(get_db)):
     """Bulk-create pre-labels from a detection set. Body: {detections: [...], confidence: float}."""

@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { compareRuns, fetchBenchmarks, fetchModels, registerModel, runBenchmark, updateModelStage, fetchModelUsage, createApiKey, ModelVersion } from '@/api/studioApi';
+import { compareRuns, fetchBenchmarks, fetchModels, registerModel, runBenchmark, updateModelStage, fetchModelUsage, createApiKey, ModelVersion, reRunFromSnapshot } from '@/api/studioApi';
 import { fetchTrainingRuns } from '@/api/trainingApi';
 import { Button } from '@/components/ui/button';
 import { DatasetVersions } from '@/components/datasets/DatasetVersions';
 import { DatasetHealth } from '@/components/health/DatasetHealth';
-import { BarChart3, GitCompare, Package, Rocket, KeyRound } from 'lucide-react';
+import { ConfusionMatrixModal } from '@/components/training/ConfusionMatrixModal';
+import { BarChart3, GitCompare, Package, Rocket, KeyRound, Table, RotateCcw } from 'lucide-react';
 
 export const MLOpsView: React.FC<{ projectId?: string }> = ({ projectId }) => {
   const [runs, setRuns] = useState<any[]>([]);
@@ -14,6 +15,7 @@ export const MLOpsView: React.FC<{ projectId?: string }> = ({ projectId }) => {
   const [benches, setBenches] = useState<any[]>([]);
   const [usage, setUsage] = useState<any>(null);
   const [apiKey, setApiKey] = useState('');
+  const [viewingMatrixRun, setViewingMatrixRun] = useState<any | null>(null);
 
   const load = async () => {
     if (!projectId) return;
@@ -30,6 +32,16 @@ export const MLOpsView: React.FC<{ projectId?: string }> = ({ projectId }) => {
   const doRegister = async (runId: string) => { if (!projectId) return; await registerModel(projectId, runId); await load(); };
   const doStage = async (mid: string, stage: string | null) => { await updateModelStage(mid, stage); await load(); };
   const doBench = async (mid?: string) => { if (!projectId) return; await runBenchmark(projectId, ['onnx', 'openvino'], mid); await load(); };
+  const doReplay = async (runId: string) => {
+    if (!confirm('Re-run identical experiment from snapshot?')) return;
+    try {
+      await reRunFromSnapshot(runId);
+      alert('Experiment replay queued!');
+      await load();
+    } catch (err: any) {
+      alert(err.message || 'Replay failed');
+    }
+  };
 
   if (!projectId) return <div className="p-6 text-xs text-slate-500">Select a project to explore experiments.</div>;
 
@@ -51,7 +63,27 @@ export const MLOpsView: React.FC<{ projectId?: string }> = ({ projectId }) => {
                   <span className="text-slate-200 font-semibold">{r.name}</span>
                   <span className="font-mono text-slate-500">{r.model_variant}</span>
                   <span className="ml-auto font-mono text-slate-400">mAP50 {(r.metrics_history?.slice(-1)[0]?.map50 ?? 0).toFixed(3)}</span>
-                  <Button size="sm" className="h-6 text-[10px]" onClick={(e) => { e.preventDefault(); doRegister(r.id); }}>Register</Button>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-6 text-[10px] text-blue-400 border-blue-500/30 hover:bg-blue-500/10"
+                      onClick={(e) => { e.preventDefault(); setViewingMatrixRun(r); }}
+                      title="View Confusion Matrix and PR Curve (F6)"
+                    >
+                      <Table className="h-2.5 w-2.5 mr-0.5" /> Matrix
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-6 text-[10px] text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/10"
+                      onClick={(e) => { e.preventDefault(); doReplay(r.id); }}
+                      title="Re-run identical experiment from snapshot (F10)"
+                    >
+                      <RotateCcw className="h-2.5 w-2.5 mr-0.5" /> Replay
+                    </Button>
+                    <Button size="sm" className="h-6 text-[10px]" onClick={(e) => { e.preventDefault(); doRegister(r.id); }}>Register</Button>
+                  </div>
                 </label>
               ))}
             </div>
@@ -113,6 +145,15 @@ export const MLOpsView: React.FC<{ projectId?: string }> = ({ projectId }) => {
           </div>
         </div>
       </div>
+
+      {viewingMatrixRun && (
+        <ConfusionMatrixModal
+          runId={viewingMatrixRun.id}
+          runName={viewingMatrixRun.name}
+          isOpen={!!viewingMatrixRun}
+          onClose={() => setViewingMatrixRun(null)}
+        />
+      )}
     </div>
   );
 };

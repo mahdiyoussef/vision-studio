@@ -144,3 +144,21 @@ async def preview_augmentation_recipe(
         )
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Augmentation preview failed: {str(e)}")
+
+
+@router.post("/augmentation-recipes/{recipe_id}/batch-preview")
+async def batch_preview_augmentation(
+    recipe_id: str,
+    sample_limit: int = 8,
+    db: AsyncSession = Depends(get_db)
+):
+    """Generates batch augmentation previews and label survival rate stats across project assets."""
+    from services.api.services.batch_augmentation_service import run_batch_augmentation_preview
+    try:
+        report = await run_batch_augmentation_preview(recipe_id, db, sample_limit)
+        return report
+    except ValueError as ve:
+        raise HTTPException(status_code=404, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+

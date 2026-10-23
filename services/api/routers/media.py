@@ -273,3 +273,33 @@ async def export_dataset(
         )
     else:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported export format")
+
+
+@router.post("/projects/{project_id}/media/{media_id}/import-annotations")
+async def import_media_annotations(
+    project_id: str,
+    media_id: str,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db)
+):
+    """Import external annotations (Pascal VOC XML, CVAT XML, LabelMe JSON) into a media asset."""
+    from services.api.services.annotation_import_service import import_annotations_to_media
+
+    content_bytes = await file.read()
+    raw_text = content_bytes.decode("utf-8", errors="ignore")
+
+    try:
+        count, new_classes = await import_annotations_to_media(
+            project_id=project_id,
+            media_id=media_id,
+            raw_content=raw_text,
+            db=db,
+        )
+        return {
+            "status": "success",
+            "imported_annotations": count,
+            "new_classes_created": new_classes,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+

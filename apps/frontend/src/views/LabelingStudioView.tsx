@@ -5,6 +5,8 @@ import { AnnotationCanvas, CanvasAnnotation } from '@/components/annotation/Anno
 import { AutoLabelPanel } from '@/components/annotation/AutoLabelPanel';
 import { ClassSelector } from '@/components/annotation/ClassSelector';
 import { ExportDatasetModal } from '@/components/annotation/ExportDatasetModal';
+import { QualityLinterModal } from '@/components/annotation/QualityLinterModal';
+import { importExternalAnnotations } from '@/api/studioApi';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -18,6 +20,8 @@ import {
   CheckCircle,
   Clock,
   ArrowLeft,
+  ShieldAlert,
+  FileCode,
 } from 'lucide-react';
 
 interface LabelingStudioViewProps {
@@ -39,9 +43,11 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
   const [annotations, setAnnotations] = useState<CanvasAnnotation[]>([]);
   const [isSaving, setIsSaving] = useState(false);
 
-  // Export Modal
+  // Export & Linter Modals
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [isLinterModalOpen, setIsLinterModalOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const annotationFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const activeMedia = mediaAssets[activeMediaIndex] || null;
 
@@ -93,6 +99,27 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
     }
   };
 
+  const handleImportAnnotationFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!e.target.files || e.target.files.length === 0 || !activeMedia) return;
+    try {
+      const res = await importExternalAnnotations(project.id, activeMedia.id, e.target.files[0]);
+      alert(`Imported ${res.imported_annotations} annotations from external file.`);
+      const data = await fetchMediaAnnotations(activeMedia.id);
+      setAnnotations(
+        data.map((ann) => ({
+          id: ann.id,
+          project_class_id: ann.project_class_id,
+          annotation_type: ann.annotation_type as any,
+          coordinates: ann.coordinates,
+          bbox: ann.bbox,
+          area: ann.area,
+        }))
+      );
+    } catch (err: any) {
+      alert(err.message || 'Failed to import annotations');
+    }
+  };
+
   const handleSaveAnnotations = async () => {
     if (!activeMedia) return;
     setIsSaving(true);
@@ -133,6 +160,16 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
         accept="image/jpeg,image/png,image/webp,image/bmp"
         className="hidden"
         data-testid="input-media-upload"
+      />
+
+      {/* Hidden File Input for Annotation Import (Pascal VOC XML, CVAT XML, LabelMe JSON) */}
+      <input
+        type="file"
+        ref={annotationFileInputRef}
+        onChange={handleImportAnnotationFile}
+        accept=".xml,.json,.txt"
+        className="hidden"
+        data-testid="input-annotation-import"
       />
 
       {/* Left Media Thumbnail Sidebar */}
@@ -261,6 +298,27 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setIsLinterModalOpen(true)}
+              className="border-amber-500/30 text-amber-400 hover:bg-amber-500/10 text-xs"
+              title="Audit dataset annotations for bugs and noise"
+            >
+              <ShieldAlert className="h-3.5 w-3.5 mr-1" /> Quality Linter
+            </Button>
+
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => annotationFileInputRef.current?.click()}
+              disabled={!activeMedia}
+              className="border-slate-700 text-slate-300 hover:bg-slate-800 text-xs"
+              title="Import Pascal VOC, CVAT XML, or LabelMe JSON"
+            >
+              <FileCode className="h-3.5 w-3.5 mr-1" /> Import VOC/XML
+            </Button>
+
             <AutoLabelPanel mediaId={activeMedia?.id} classId={activeClassId} onPreview={setAnnotations} />
             <Button
               data-testid="btn-save-annotations"
@@ -308,6 +366,12 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
         projectName={project.name}
         isOpen={isExportModalOpen}
         onClose={() => setIsExportModalOpen(false)}
+      />
+
+      <QualityLinterModal
+        projectId={project.id}
+        isOpen={isLinterModalOpen}
+        onClose={() => setIsLinterModalOpen(false)}
       />
     </div>
   );

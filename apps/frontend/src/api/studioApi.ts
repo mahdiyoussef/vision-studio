@@ -104,3 +104,61 @@ export const runBenchmark = (projectId: string, formats: string[], model_version
     method: 'POST', body: JSON.stringify({ formats, model_version_id }),
   });
 export const fetchBenchmarks = (projectId: string) => req<any[]>(`/projects/${projectId}/benchmarks`);
+
+// --- v1.1 Studio Features ---
+export interface LintFlag {
+  id: string; media_id: string; annotation_id: string; rule: string;
+  severity: string; message: string; dismissed: boolean; created_at: string;
+}
+export interface LintReport {
+  project_id: string; total_annotations_scanned: number; total_flags: number; flags: LintFlag[];
+}
+export const runLinter = (projectId: string) => req<LintReport>(`/projects/${projectId}/lint`, { method: 'POST' });
+export const dismissLintFlag = (projectId: string, flagId: string) =>
+  req<LintFlag>(`/projects/${projectId}/lint/${flagId}/dismiss`, { method: 'PATCH' });
+
+export interface ConfusionMatrixData {
+  training_run_id: string; classes: string[]; matrix: number[][]; background_row?: number[]; background_col?: number[];
+}
+export const fetchConfusionMatrix = (runId: string) =>
+  req<ConfusionMatrixData>(`/training-runs/${runId}/metrics/confusion-matrix`);
+export const fetchPRCurve = (runId: string, className: string) =>
+  req<{ class_name: string; auc: number; points: { precision: number; recall: number }[] }>(
+    `/training-runs/${runId}/metrics/pr-curves/${encodeURIComponent(className)}`
+  );
+
+export async function importExternalAnnotations(projectId: string, mediaId: string, file: File) {
+  const fd = new FormData();
+  fd.append('file', file);
+  const res = await fetch(`${API_BASE_URL}/projects/${projectId}/media/${mediaId}/import-annotations`, {
+    method: 'POST', body: fd,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(err.detail || 'Failed to import annotations');
+  }
+  return res.json();
+}
+
+export const inferStoredMediaSliced = (
+  mediaId: string, sliceW = 640, sliceH = 640, overlap = 0.2, modelVersionId?: string
+) =>
+  req<{ detections: Detection[]; latency_ms: number; model_version_id?: string }>(
+    `/media/${mediaId}/infer/sliced?slice_width=${sliceW}&slice_height=${sliceH}&overlap_ratio=${overlap}${
+      modelVersionId ? `&model_version_id=${modelVersionId}` : ''
+    }`,
+    { method: 'POST' }
+  );
+
+export const batchPreviewAugmentation = (recipeId: string, sampleLimit = 8) =>
+  req<{
+    recipe_id: string; total_samples: number; overall_survival_rate: number;
+    samples: { media_id: string; filename: string; before_url: string; after_url: string; original_boxes: number; surviving_boxes: number; survival_rate: number }[];
+  }>(`/augmentation-recipes/${recipeId}/batch-preview?sample_limit=${sampleLimit}`, { method: 'POST' });
+
+export const fetchReproducibilitySnapshot = (runId: string) =>
+  req<{ training_run_id: string; snapshot_data: any; created_at: string }>(`/training-runs/${runId}/snapshot`);
+
+export const reRunFromSnapshot = (runId: string) =>
+  req<any>(`/training-runs/${runId}/re-run`, { method: 'POST' });
+
