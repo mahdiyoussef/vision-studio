@@ -96,3 +96,4 @@ async def get_training_snapshot(training_run_id: str, db: AsyncSession) -> Dict[
             "created_at": rec.created_at,
         }
     return await create_training_snapshot(training_run_id, db)
+

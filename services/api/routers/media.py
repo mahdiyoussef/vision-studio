@@ -17,6 +17,8 @@ from services.api.schemas import (
     AnnotationResponse,
     BulkUploadReport,
     ExportRequest,
+    ReviewResponse,
+    ReviewStatusUpdateRequest,
 )
 from services.api.services.export_service import export_coco, export_yolo_zip, is_polygon_self_intersecting
 
@@ -303,3 +305,90 @@ async def import_media_annotations(
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
+
+
+# --- Collaborative Review Workflow (F19) ---
+
+@router.post("/projects/{project_id}/media/{media_id}/review", response_model=ReviewResponse)
+async def submit_or_update_media_review(
+    project_id: str,
+    media_id: str,
+    body: ReviewStatusUpdateRequest,
+    db: AsyncSession = Depends(get_db)
+):
+    """Submits or updates annotation QA review status (approved, changes_requested, pending)."""
+    from services.api.models import ReviewRecord
+
+    media_stmt = select(MediaAsset).where(MediaAsset.id == media_id, MediaAsset.project_id == project_id)
+    media = (await db.execute(media_stmt)).scalars().first()
+    if not media:
+        raise HTTPException(status_code=404, detail="Media asset not found")
+
+    rev_stmt = select(ReviewRecord).where(ReviewRecord.media_id == media_id)
+    review = (await db.execute(rev_stmt)).scalars().first()
+
+    if not review:
+        review = ReviewRecord(
+            project_id=project_id,
+            media_id=media_id,
+            status=body.status,
+            notes=body.notes,
+        )
+        db.add(review)
+    else:
+        review.status = body.status
+        if body.notes is not None:
+            review.notes = body.notes
+
+    # Keep media annotation_status aligned
+    if body.status == "approved":
+        media.annotation_status = "completed"
+
+    await db.commit()
+    await db.refresh(review)
+    return ReviewResponse.model_validate(review)
+
+
+@router.get("/projects/{project_id}/media/{media_id}/review", response_model=ReviewResponse)
+async def get_media_review(project_id: str, media_id: str, db: AsyncSession = Depends(get_db)):
+    """Fetch review history for a media asset."""
+    from services.api.models import ReviewRecord
+
+    rev_stmt = select(ReviewRecord).where(ReviewRecord.media_id == media_id, ReviewRecord.project_id == project_id)
+    review = (await db.execute(rev_stmt)).scalars().first()
+    if not review:
+        # Default placeholder review
+        review = ReviewRecord(
+            project_id=project_id,
+            media_id=media_id,
+            status="pending",
+            notes=None,
+        )
+        db.add(review)
+        await db.commit()
+        await db.refresh(review)
+
+    return ReviewResponse.model_validate(review)
+
+
+@router.get("/projects/{project_id}/review-queue")
+async def get_project_review_queue(project_id: str, db: AsyncSession = Depends(get_db)):
+    """Fetch all media assets queued for review with their status."""
+    from services.api.models import ReviewRecord
+
+    stmt = select(MediaAsset, ReviewRecord).outerjoin(
+        ReviewRecord, MediaAsset.id == ReviewRecord.media_id
+    ).where(MediaAsset.project_id == project_id)
+
+    res = await db.execute(stmt)
+    items = []
+    for media, review in res.all():
+        items.append({
+            "media_id": media.id,
+            "filename": media.filename,
+            "annotation_status": media.annotation_status,
+            "review_status": review.status if review else "pending",
+            "review_notes": review.notes if review else None,
+            "reviewer_name": review.reviewer_name if review else None,
+        })
+    return items

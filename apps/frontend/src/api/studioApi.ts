@@ -162,3 +162,44 @@ export const fetchReproducibilitySnapshot = (runId: string) =>
 export const reRunFromSnapshot = (runId: string) =>
   req<any>(`/training-runs/${runId}/re-run`, { method: 'POST' });
 
+
+
+// --- F3 Semantic Dataset Diff ---
+export interface DatasetDiffResponse {
+  v1_id: string; v1_version: number; v2_id: string; v2_version: number;
+  added_images: string[]; removed_images: string[]; common_images_count: number;
+  total_annotations_v1: number; total_annotations_v2: number;
+  annotations_delta: number; class_distribution_deltas: Record<string, number>;
+}
+export const diffDatasetVersions = (v1Id: string, v2Id: string) =>
+  req<DatasetDiffResponse>(`/dataset-versions/${v1Id}/diff/${v2Id}`);
+
+// --- F7 Model Ensemble ---
+export interface EnsembleModel {
+  id: string; project_id: string; name: string;
+  model_version_ids: string[]; weights: number[];
+  iou_threshold: number; created_at: string;
+}
+export const createEnsemble = (projectId: string, name: string, modelVersionIds: string[], weights?: number[]) =>
+  req<EnsembleModel>(`/projects/${projectId}/ensembles`, {
+    method: 'POST', body: JSON.stringify({ name, model_version_ids: modelVersionIds, weights }),
+  });
+export const listEnsembles = (projectId: string) =>
+  req<EnsembleModel[]>(`/projects/${projectId}/ensembles`);
+
+// --- F19 Collaborative Review Workflow ---
+export interface ReviewData {
+  id: string; project_id: string; media_id: string;
+  status: 'pending' | 'approved' | 'changes_requested';
+  notes?: string; reviewer_name: string; created_at: string; updated_at: string;
+}
+export const submitMediaReview = (projectId: string, mediaId: string, status: 'approved' | 'changes_requested' | 'pending', notes?: string) =>
+  req<ReviewData>(`/projects/${projectId}/media/${mediaId}/review`, {
+    method: 'POST', body: JSON.stringify({ status, notes }),
+  });
+export const fetchMediaReview = (projectId: string, mediaId: string) =>
+  req<ReviewData>(`/projects/${projectId}/media/${mediaId}/review`);
+export const fetchReviewQueue = (projectId: string) =>
+  req<{ media_id: string; filename: string; annotation_status: string; review_status: string; review_notes?: string }[]>(
+    `/projects/${projectId}/review-queue`
+  );

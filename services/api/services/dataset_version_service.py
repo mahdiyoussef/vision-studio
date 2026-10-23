@@ -103,3 +103,61 @@ async def restore_dataset_version(version_id: str, db: AsyncSession) -> DatasetV
     if not row:
         raise ValueError("Dataset version not found")
     return row
+
+
+def compute_dataset_diff(manifest1: dict, manifest2: dict) -> dict:
+    """Computes semantic delta between two COCO dataset manifests."""
+    imgs1 = {im.get("id"): im.get("file_name") for im in manifest1.get("images", [])}
+    imgs2 = {im.get("id"): im.get("file_name") for im in manifest2.get("images", [])}
+
+    files1 = set(f for f in imgs1.values() if f)
+    files2 = set(f for f in imgs2.values() if f)
+
+    added_images = sorted(list(files2 - files1))
+    removed_images = sorted(list(files1 - files2))
+    common_files = list(files1 & files2)
+
+    cats1 = {c["id"]: c["name"] for c in manifest1.get("categories", [])}
+    cats2 = {c["id"]: c["name"] for c in manifest2.get("categories", [])}
+
+    anns1 = manifest1.get("annotations", [])
+    anns2 = manifest2.get("annotations", [])
+
+    # Class distribution shift
+    dist1: dict = {}
+    for a in anns1:
+        cname = cats1.get(a.get("category_id"), "unknown")
+        dist1[cname] = dist1.get(cname, 0) + 1
+
+    dist2: dict = {}
+    for a in anns2:
+        cname = cats2.get(a.get("category_id"), "unknown")
+        dist2[cname] = dist2.get(cname, 0) + 1
+
+    all_classes = sorted(set(dist1.keys()) | set(dist2.keys()))
+    class_deltas = {c: dist2.get(c, 0) - dist1.get(c, 0) for c in all_classes}
+
+    return {
+        "added_images": added_images,
+        "removed_images": removed_images,
+        "common_images_count": len(common_files),
+        "total_annotations_v1": len(anns1),
+        "total_annotations_v2": len(anns2),
+        "annotations_delta": len(anns2) - len(anns1),
+        "class_distribution_deltas": class_deltas,
+    }
+
+
+async def diff_dataset_versions(v1_id: str, v2_id: str, db: AsyncSession) -> dict:
+    """Fetch both versions and compute their semantic diff."""
+    v1 = await restore_dataset_version(v1_id, db)
+    v2 = await restore_dataset_version(v2_id, db)
+    diff = compute_dataset_diff(v1.manifest or {}, v2.manifest or {})
+    return {
+        "v1_id": v1.id,
+        "v1_version": v1.version,
+        "v2_id": v2.id,
+        "v2_version": v2.version,
+        **diff
+    }
+

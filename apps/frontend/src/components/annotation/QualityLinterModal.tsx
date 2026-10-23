@@ -155,3 +155,4 @@ export const QualityLinterModal: React.FC<QualityLinterModalProps> = ({
     </Dialog>
   );
 };
+

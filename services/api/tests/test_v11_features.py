@@ -253,3 +253,77 @@ async def test_reproducibility_snapshot_api(client: AsyncClient, db_session: Asy
     re_data = re_res.json()
     assert "Replay:" in re_data["name"]
     assert re_data["status"] == "queued"
+
+
+
+@pytest.mark.asyncio
+async def test_dataset_version_semantic_diff(client: AsyncClient, db_session: AsyncSession):
+    from services.api.services.dataset_version_service import compute_dataset_diff
+    m1 = {
+        "images": [{"id": "1", "file_name": "img1.jpg"}, {"id": "2", "file_name": "img2.jpg"}],
+        "categories": [{"id": 1, "name": "car"}],
+        "annotations": [{"id": "a1", "category_id": 1}, {"id": "a2", "category_id": 1}],
+    }
+    m2 = {
+        "images": [{"id": "1", "file_name": "img1.jpg"}, {"id": "3", "file_name": "img3.jpg"}],
+        "categories": [{"id": 1, "name": "car"}, {"id": 2, "name": "bus"}],
+        "annotations": [{"id": "a1", "category_id": 1}, {"id": "a3", "category_id": 2}],
+    }
+
+    diff = compute_dataset_diff(m1, m2)
+    assert "img3.jpg" in diff["added_images"]
+    assert "img2.jpg" in diff["removed_images"]
+    assert diff["common_images_count"] == 1
+    assert diff["class_distribution_deltas"]["bus"] == 1
+    assert diff["class_distribution_deltas"]["car"] == -1
+
+
+@pytest.mark.asyncio
+async def test_weighted_box_fusion():
+    from services.api.services.ensemble_service import weighted_box_fusion
+    m1_preds = [
+        {"bbox": {"x": 0.10, "y": 0.10, "w": 0.20, "h": 0.20}, "confidence": 0.90, "class_name": "car", "class_id": "c1"},
+    ]
+    m2_preds = [
+        {"bbox": {"x": 0.12, "y": 0.12, "w": 0.20, "h": 0.20}, "confidence": 0.80, "class_name": "car", "class_id": "c1"},
+    ]
+
+    fused = weighted_box_fusion([m1_preds, m2_preds], weights=[1.0, 1.0], iou_threshold=0.5)
+    assert len(fused) == 1
+    f_box = fused[0]["bbox"]
+    # Coords should be weighted between 0.10 and 0.12
+    assert 0.10 < f_box["x"] < 0.12
+    assert 0.10 < f_box["y"] < 0.12
+    assert fused[0]["cluster_size"] == 2
+
+
+@pytest.mark.asyncio
+async def test_review_workflow_api(client: AsyncClient, db_session: AsyncSession):
+    proj = Project(user_id="u1", name="Review Project", task_type="detection")
+    db_session.add(proj)
+    await db_session.flush()
+
+    media = MediaAsset(project_id=proj.id, filename="review_sample.jpg", file_path="/tmp/rev.jpg", width=400, height=300)
+    db_session.add(media)
+    await db_session.commit()
+
+    # 1. Update review status
+    res = await client.post(
+        f"/projects/{proj.id}/media/{media.id}/review",
+        json={"status": "changes_requested", "notes": "Bounding box on pedestrian is too tight"},
+    )
+    assert res.status_code == 200
+    assert res.json()["status"] == "changes_requested"
+    assert "too tight" in res.json()["notes"]
+
+    # 2. Get review
+    get_res = await client.get(f"/projects/{proj.id}/media/{media.id}/review")
+    assert get_res.status_code == 200
+    assert get_res.json()["status"] == "changes_requested"
+
+    # 3. Check review queue
+    queue_res = await client.get(f"/projects/{proj.id}/review-queue")
+    assert queue_res.status_code == 200
+    items = queue_res.json()
+    assert len(items) >= 1
+    assert items[0]["review_status"] == "changes_requested"

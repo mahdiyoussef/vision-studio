@@ -191,3 +191,4 @@ async def run_project_linter(project_id: str, db: AsyncSession) -> Dict[str, Any
         "total_flags": len(created_flags),
         "flags": created_flags,
     }
+

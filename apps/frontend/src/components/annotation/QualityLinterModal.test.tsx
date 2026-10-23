@@ -40,3 +40,4 @@ describe('QualityLinterModal', () => {
     expect(screen.getByText(/Run Quality Scan/i)).toBeInTheDocument();
   });
 });
+

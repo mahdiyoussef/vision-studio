@@ -210,3 +210,4 @@ async def import_annotations_to_media(
 
     await db.commit()
     return imported_count, new_classes
+

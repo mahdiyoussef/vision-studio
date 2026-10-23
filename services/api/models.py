@@ -235,5 +235,31 @@ class ReproducibilityRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
 
 
+class EnsembleRecord(Base):
+    __tablename__ = "model_ensembles"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    model_version_ids: Mapped[list] = mapped_column(JSON, nullable=False)
+    weights: Mapped[list] = mapped_column(JSON, nullable=False)
+    iou_threshold: Mapped[float] = mapped_column(nullable=False, default=0.55)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+
+
+class ReviewRecord(Base):
+    __tablename__ = "annotation_reviews"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    media_id: Mapped[str] = mapped_column(String(36), ForeignKey("media_assets.id", ondelete="CASCADE"), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")  # pending | approved | changes_requested
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    reviewer_name: Mapped[str] = mapped_column(String(100), nullable=False, default="Lead Reviewer")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
+
+
+
 
 

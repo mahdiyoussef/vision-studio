@@ -9,6 +9,7 @@ from services.api.schemas import DatasetVersionCreate, DatasetVersionResponse
 from services.api.services.dataset_version_service import (
     create_dataset_version,
     restore_dataset_version,
+    diff_dataset_versions,
 )
 
 router = APIRouter(tags=["Dataset Versions"])
@@ -62,3 +63,14 @@ async def restore_version(version_id: str, db: AsyncSession = Depends(get_db)):
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     return DatasetVersionResponse.model_validate(row)
+
+
+@router.get("/dataset-versions/{v1_id}/diff/{v2_id}")
+async def get_dataset_version_diff(v1_id: str, v2_id: str, db: AsyncSession = Depends(get_db)):
+    """Computes semantic delta between two dataset versions (F3)."""
+    try:
+        diff = await diff_dataset_versions(v1_id, v2_id, db)
+        return diff
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+

@@ -105,3 +105,4 @@ def nms_detections(detections: List[Dict[str, Any]], iou_threshold: float = 0.5)
             ]
 
     return kept
+
