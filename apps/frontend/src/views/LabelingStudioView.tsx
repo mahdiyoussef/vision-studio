@@ -7,6 +7,7 @@ import { ClassSelector } from '@/components/annotation/ClassSelector';
 import { ExportDatasetModal } from '@/components/annotation/ExportDatasetModal';
 import { QualityLinterModal } from '@/components/annotation/QualityLinterModal';
 import { CameraManagerModal } from '@/components/annotation/CameraManagerModal';
+import { SemanticSearchModal } from '@/components/media/SemanticSearchModal';
 import { importExternalAnnotations, predictSam } from '@/api/studioApi';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -25,6 +26,7 @@ import {
   FileCode,
   Wand2,
   Video,
+  Search,
 } from 'lucide-react';
 
 interface LabelingStudioViewProps {
@@ -50,6 +52,7 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isLinterModalOpen, setIsLinterModalOpen] = useState(false);
   const [isCameraModalOpen, setIsCameraModalOpen] = useState(false);
+  const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
   const [isSamRunning, setIsSamRunning] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const annotationFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -354,6 +357,16 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
             <Button
               variant="outline"
               size="sm"
+              onClick={() => setIsSearchModalOpen(true)}
+              className="border-indigo-500/30 text-indigo-400 hover:bg-indigo-500/10 text-xs"
+              title="Local Semantic Image Search & Clustering (F20)"
+            >
+              <Search className="h-3.5 w-3.5 mr-1" /> Semantic Search
+            </Button>
+
+            <Button
+              variant="outline"
+              size="sm"
               onClick={() => setIsLinterModalOpen(true)}
               className="border-amber-500/30 text-amber-400 hover:bg-amber-500/10 text-xs"
               title="Audit dataset annotations for bugs and noise"
@@ -433,6 +446,21 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
           onClose={() => setIsCameraModalOpen(false)}
           onSnapshotCaptured={async () => {
             await loadMedia();
+          }}
+        />
+      )}
+
+      {isSearchModalOpen && (
+        <SemanticSearchModal
+          projectId={project.id}
+          isOpen={isSearchModalOpen}
+          onClose={() => setIsSearchModalOpen(false)}
+          onSelectMedia={(id) => {
+            const idx = mediaAssets.findIndex((m) => m.id === id);
+            if (idx !== -1) {
+              setActiveMediaIndex(idx);
+              setIsSearchModalOpen(false);
+            }
           }}
         />
       )}

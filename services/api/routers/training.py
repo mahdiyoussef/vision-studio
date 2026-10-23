@@ -10,6 +10,8 @@ from services.api.schemas import (
     TrainingRunCreate,
     TrainingRunResponse,
     TrainingRunCancelResponse,
+    DistillationCreate,
+    DistillationResponse,
 )
 from services.api.services.training_service import (
     validate_training_yaml,
@@ -258,5 +260,35 @@ async def rerun_from_snapshot(run_id: str, db: AsyncSession = Depends(get_db)):
 
     asyncio.create_task(run_training_job_background(re_run.id))
     return re_run
+
+
+# --- F13: Model Distillation Pipeline ---
+
+@router.post("/projects/{project_id}/distillation-runs", response_model=DistillationResponse, status_code=status.HTTP_201_CREATED)
+async def create_distillation_run(
+    project_id: str,
+    body: DistillationCreate,
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Initiates a local Knowledge Distillation training job, compressing a large teacher model
+    into a lightweight edge student variant using temperature-scaled KL loss.
+    """
+    from services.api.services.distillation_service import DistillationService
+
+    proj = (await db.execute(select(Project).where(Project.id == project_id))).scalars().first()
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    plan = DistillationService.configure_distillation_run(
+        project_id=project_id,
+        teacher_model_id=body.teacher_model_id,
+        student_variant=body.student_variant,
+        epochs=body.epochs,
+        temperature=body.temperature,
+        alpha=body.alpha,
+    )
+    return DistillationResponse(**plan)
+
 
 

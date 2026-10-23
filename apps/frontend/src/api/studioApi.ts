@@ -345,3 +345,93 @@ export const startHPSearch = (
 export const fetchHPSearchStatus = (searchId: string) =>
   req<HPSearchData>(`/hp-searches/${searchId}/status`);
 
+// --- F11 Synthetic Data Generation ---
+export interface SyntheticBatchResult {
+  batch_id: string;
+  count: number;
+  samples: { filename: string; file_path: string; width: number; height: number; is_synthetic: boolean; annotations: any[] }[];
+}
+export const generateSyntheticBatch = (projectId: string, count = 5) =>
+  req<SyntheticBatchResult>(`/projects/${projectId}/synthetic-batches`, {
+    method: 'POST',
+    body: JSON.stringify({ count }),
+  });
+
+// --- F12 Inter-Annotator Agreement (IAA) ---
+export interface IAAReportResult {
+  project_id: string;
+  cohens_kappa: number;
+  mean_box_iou: number;
+  match_rate: number;
+  total_comparisons: number;
+  most_contested: { sample_id: string; agreement_score: number; reason: string }[];
+}
+export const fetchIAAReport = (
+  projectId: string,
+  annotatorA = 'annotator_1',
+  annotatorB = 'annotator_2',
+  iouThreshold = 0.5
+) =>
+  req<IAAReportResult>(`/projects/${projectId}/iaa-report`, {
+    method: 'POST',
+    body: JSON.stringify({ annotator_a: annotatorA, annotator_b: annotatorB, iou_threshold: iouThreshold }),
+  });
+
+// --- F13 Model Distillation Pipeline ---
+export interface DistillationResult {
+  distillation_id: string;
+  project_id: string;
+  teacher_model_id: string;
+  student_variant: string;
+  epochs: number;
+  temperature: number;
+  alpha: number;
+  status: string;
+}
+export const startDistillationRun = (
+  projectId: string,
+  teacherModelId: string,
+  studentVariant = 'yolov8n.pt',
+  epochs = 50,
+  temperature = 2.5,
+  alpha = 0.6
+) =>
+  req<DistillationResult>(`/projects/${projectId}/distillation-runs`, {
+    method: 'POST',
+    body: JSON.stringify({
+      teacher_model_id: teacherModelId,
+      student_variant: studentVariant,
+      epochs,
+      temperature,
+      alpha,
+    }),
+  });
+
+// --- F18 Model Plugins ---
+export interface PluginInfo {
+  plugin_name: string;
+  plugin_class: string;
+  status: string;
+}
+export const listPlugins = () => req<PluginInfo[]>(`/plugins`);
+
+// --- F20 Local Semantic Search & Clustering ---
+export interface SemanticSearchResult {
+  query: string;
+  total_results: number;
+  results: { id: string; filename: string; similarity_score: number }[];
+}
+export const searchSemanticImages = (projectId: string, query: string, topK = 6) =>
+  req<SemanticSearchResult>(`/projects/${projectId}/search`, {
+    method: 'POST',
+    body: JSON.stringify({ query, top_k: topK }),
+  });
+
+export interface ClusterListResult {
+  project_id: string;
+  clusters: { cluster_id: number; size: number; member_ids: string[] }[];
+}
+export const listImageClusters = (projectId: string, numClusters = 3) =>
+  req<ClusterListResult>(`/projects/${projectId}/clusters?num_clusters=${numClusters}`);
+
+

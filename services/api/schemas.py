@@ -644,3 +644,82 @@ class HPSearchResponse(BaseModel):
     best_value: Optional[float] = None
     trials: List[Dict[str, Any]] = Field(default_factory=list)
 
+
+# --- F11: Synthetic Data Generator Schemas ---
+
+class SyntheticBatchCreate(BaseModel):
+    count: int = 5
+    bg_asset_ids: Optional[List[str]] = None
+    fg_asset_ids: Optional[List[str]] = None
+
+
+class SyntheticBatchResponse(BaseModel):
+    batch_id: str
+    count: int
+    samples: List[Dict[str, Any]]
+
+
+# --- F12: IAA Agreement Schemas ---
+
+class IAAReportRequest(BaseModel):
+    annotator_a: str = "annotator_1"
+    annotator_b: str = "annotator_2"
+    iou_threshold: float = 0.5
+
+
+class IAAReportResponse(BaseModel):
+    project_id: str
+    cohens_kappa: float
+    mean_box_iou: float
+    match_rate: float
+    total_comparisons: int
+    most_contested: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+# --- F13: Model Distillation Schemas ---
+
+class DistillationCreate(BaseModel):
+    teacher_model_id: str
+    student_variant: str = "yolov8n.pt"
+    epochs: int = 50
+    temperature: float = 2.5
+    alpha: float = 0.6
+
+
+class DistillationResponse(BaseModel):
+    distillation_id: str
+    project_id: str
+    teacher_model_id: str
+    student_variant: str
+    epochs: int
+    temperature: float
+    alpha: float
+    status: str
+
+
+# --- F18: Plugin Adapter Schemas ---
+
+class PluginInfoResponse(BaseModel):
+    plugin_name: str
+    plugin_class: str
+    status: str
+
+
+# --- F20: Semantic Search & Clustering Schemas ---
+
+class SemanticSearchRequest(BaseModel):
+    query: str
+    top_k: int = 5
+
+
+class SemanticSearchResponse(BaseModel):
+    query: str
+    total_results: int
+    results: List[Dict[str, Any]]
+
+
+class ClusterListResponse(BaseModel):
+    project_id: str
+    clusters: List[Dict[str, Any]]
+
+

@@ -21,6 +21,7 @@ from services.api.schemas import (
     EdgeExportResponse,
     HPSearchCreate,
     HPSearchResponse,
+    PluginInfoResponse,
 )
 
 router = APIRouter(tags=["Model Registry"])
@@ -281,4 +282,22 @@ async def get_hp_search_status(search_id: str):
         return HPSearchResponse(**status_data)
     except KeyError:
         raise HTTPException(status_code=404, detail="Hyperparameter search study not found")
+
+
+# --- F18: Custom Model Adapter Plugins ---
+
+@router.get("/plugins", response_model=List[PluginInfoResponse])
+async def list_model_plugins():
+    """Lists registered custom model plugins (e.g. RT-DETR, custom detectors)."""
+    from services.api.services.plugin_adapter_service import plugin_manager
+    plugins = plugin_manager.list_plugins()
+    return [
+        PluginInfoResponse(
+            plugin_name=p["plugin_name"],
+            plugin_class=p["class"],
+            status=p["status"],
+        )
+        for p in plugins
+    ]
+
 

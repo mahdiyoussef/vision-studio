@@ -558,3 +558,197 @@ async def test_hyperparameter_search_service(client: AsyncClient, db_session: As
     assert data["completed_trials"] >= 1
     assert data["best_params"] is not None
 
+
+# --- F11: Synthetic Data Generator Tests ---
+
+@pytest.mark.asyncio
+async def test_synthetic_data_generation(client: AsyncClient, db_session: AsyncSession):
+    import numpy as np
+    from services.api.services.synthetic_data_service import SyntheticDataService
+
+    svc = SyntheticDataService()
+    bg = np.zeros((300, 400, 3), dtype=np.uint8)
+    fg = np.ones((50, 50, 3), dtype=np.uint8) * 200
+
+    comp, bbox = svc.composite_object(bg, fg, (200, 150), scale=1.0)
+    assert comp.shape == (300, 400, 3)
+    assert 0.0 <= bbox["x"] <= 1.0
+    assert 0.0 <= bbox["y"] <= 1.0
+    assert bbox["w"] > 0
+    assert bbox["h"] > 0
+
+    # API Endpoint
+    proj = Project(user_id="u1", name="Synth Project", task_type="detection")
+    db_session.add(proj)
+    await db_session.commit()
+
+    res = await client.post(
+        f"/projects/{proj.id}/synthetic-batches",
+        json={"count": 3},
+    )
+    assert res.status_code == 201
+    data = res.json()
+    assert data["count"] == 3
+    assert len(data["samples"]) == 3
+    assert data["samples"][0]["is_synthetic"] is True
+
+
+# --- F12: Inter-Annotator Agreement (IAA) Tests ---
+
+@pytest.mark.asyncio
+async def test_iaa_scoring_service_and_api(client: AsyncClient, db_session: AsyncSession):
+    from services.api.services.iaa_service import IAAService
+
+    svc = IAAService()
+
+    # 1. Cohen's Kappa
+    identical_a = ["cat", "dog", "bird"]
+    identical_b = ["cat", "dog", "bird"]
+    assert svc.compute_cohens_kappa(identical_a, identical_b) == 1.0
+
+    mixed_a = ["cat", "dog", "cat", "dog"]
+    mixed_b = ["cat", "cat", "dog", "dog"]
+    kappa = svc.compute_cohens_kappa(mixed_a, mixed_b)
+    assert -1.0 <= kappa <= 1.0
+
+    # 2. Pairwise Box IoU
+    box1 = {"bbox": {"x": 10, "y": 10, "w": 20, "h": 20}}
+    box2 = {"bbox": {"x": 10, "y": 10, "w": 20, "h": 20}}
+    stats = svc.compute_pairwise_detection_agreement([box1], [box2], iou_threshold=0.5)
+    assert stats["mean_iou"] == pytest.approx(1.0)
+    assert stats["match_rate"] == 1.0
+
+    # 3. API Endpoint
+    proj = Project(user_id="u1", name="IAA Project", task_type="detection")
+    db_session.add(proj)
+    await db_session.commit()
+
+    api_res = await client.post(
+        f"/projects/{proj.id}/iaa-report",
+        json={"annotator_a": "ann1", "annotator_b": "ann2", "iou_threshold": 0.5},
+    )
+    assert api_res.status_code == 200
+    res_data = api_res.json()
+    assert "cohens_kappa" in res_data
+    assert "mean_box_iou" in res_data
+    assert "match_rate" in res_data
+
+
+# --- F13: Model Distillation Pipeline Tests ---
+
+@pytest.mark.asyncio
+async def test_model_distillation(client: AsyncClient, db_session: AsyncSession):
+    import numpy as np
+    from services.api.services.distillation_service import DistillationService
+
+    s_logits = np.array([2.0, 1.0, 0.1])
+    t_logits = np.array([3.0, 0.8, 0.2])
+
+    # Temperature scaling softening
+    p_t1 = DistillationService.softmax_with_temperature(t_logits, temperature=1.0)
+    p_t3 = DistillationService.softmax_with_temperature(t_logits, temperature=3.0)
+    # Higher temperature distribution should have higher entropy (max prob is lower)
+    assert np.max(p_t3) < np.max(p_t1)
+
+    # Combined KD loss
+    loss_dict = DistillationService.compute_kd_loss(
+        student_logits=s_logits,
+        teacher_logits=t_logits,
+        hard_target_index=0,
+        temperature=2.0,
+        alpha=0.5,
+    )
+    assert loss_dict["total_loss"] > 0
+    assert loss_dict["kd_loss"] > 0
+
+    # API Endpoint
+    proj = Project(user_id="u1", name="Distill Project", task_type="detection")
+    db_session.add(proj)
+    await db_session.commit()
+
+    api_res = await client.post(
+        f"/projects/{proj.id}/distillation-runs",
+        json={"teacher_model_id": "m_teacher", "student_variant": "yolov8n.pt", "epochs": 20, "temperature": 2.0, "alpha": 0.5},
+    )
+    assert api_res.status_code == 201
+    plan = api_res.json()
+    assert plan["student_variant"] == "yolov8n.pt"
+    assert plan["temperature"] == 2.0
+
+
+# --- F18: Custom Model Adapter Plugins Tests ---
+
+@pytest.mark.asyncio
+async def test_plugin_adapter_service_and_api(client: AsyncClient):
+    from services.api.services.plugin_adapter_service import plugin_manager, DummyCustomDetector
+
+    # Adapter executes cycle
+    detector = DummyCustomDetector()
+    train_res = detector.train({}, "/tmp/data", "/tmp/out")
+    assert train_res["status"] == "completed"
+
+    val_res = detector.val("/tmp/model.pt", "/tmp/data")
+    assert val_res["map50"] > 0.8
+
+    dets = detector.infer("/tmp/model.pt", "/tmp/img.jpg")
+    assert len(dets) == 1
+
+    exp = detector.export("/tmp/model.pt", "onnx")
+    assert exp.endswith(".onnx")
+
+    # Plugin Manager
+    with pytest.raises(TypeError):
+        plugin_manager.register_plugin("invalid", object())
+
+    # API Endpoint
+    api_res = await client.get("/plugins")
+    assert api_res.status_code == 200
+    plugins = api_res.json()
+    assert len(plugins) >= 1
+    assert any(p["plugin_name"] == "rtdetr_custom" for p in plugins)
+
+
+# --- F20: Local Semantic Search & Clustering Tests ---
+
+@pytest.mark.asyncio
+async def test_semantic_search_and_clustering(client: AsyncClient, db_session: AsyncSession):
+    import numpy as np
+    from services.api.services.local_embedding_service import local_embedding_service
+
+    # 1. Unit Normalization
+    vec = local_embedding_service.embed_image("/tmp/dummy.jpg")
+    assert len(vec) == 512
+    norm = np.linalg.norm(vec)
+    assert norm == pytest.approx(1.0, abs=1e-4)
+
+    # 2. Cosine similarity
+    sim_self = local_embedding_service.cosine_similarity(vec, vec)
+    assert sim_self == pytest.approx(1.0, abs=1e-4)
+
+    # 3. API Endpoints
+    proj = Project(user_id="u1", name="Search Project", task_type="detection")
+    db_session.add(proj)
+    await db_session.flush()
+
+    m1 = MediaAsset(project_id=proj.id, filename="img1.jpg", file_path="/tmp/img1.jpg")
+    m2 = MediaAsset(project_id=proj.id, filename="img2.jpg", file_path="/tmp/img2.jpg")
+    db_session.add_all([m1, m2])
+    await db_session.commit()
+
+    # Search
+    search_res = await client.post(
+        f"/projects/{proj.id}/search",
+        json={"query": "pedestrian crossing", "top_k": 2},
+    )
+    assert search_res.status_code == 200
+    search_data = search_res.json()
+    assert search_data["total_results"] == 2
+    assert "similarity_score" in search_data["results"][0]
+
+    # Clusters
+    cluster_res = await client.get(f"/projects/{proj.id}/clusters?num_clusters=2")
+    assert cluster_res.status_code == 200
+    cluster_data = cluster_res.json()
+    assert len(cluster_data["clusters"]) >= 1
+
+
