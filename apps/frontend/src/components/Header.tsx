@@ -1,30 +1,20 @@
-import React from 'react';
+import { ChevronRight } from 'lucide-react';
 import { HealthIndicator } from './HealthIndicator';
 
 interface HeaderProps {
   title: string;
+  projectName?: string;
 }
 
-export const Header: React.FC<HeaderProps> = ({ title }) => {
+export function Header({ title, projectName }: HeaderProps) {
   return (
-    <header
-      style={{
-        height: '56px',
-        background: 'var(--bg-secondary)',
-        borderBottom: '1px solid var(--border-color)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        padding: '0 24px',
-      }}
-    >
-      <h1 style={{ fontSize: '16px', fontWeight: 600, color: '#f8fafc' }}>
-        {title}
-      </h1>
-      
-      <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-        <HealthIndicator />
+    <header className="shell-header">
+      <div className="shell-context">
+        <span className="shell-context-name" title={projectName}>{projectName ?? 'Workspace'}</span>
+        <ChevronRight className="shell-context-divider" size={13} aria-hidden="true" />
+        <span className="shell-context-view">{title}</span>
       </div>
+      <HealthIndicator />
     </header>
   );
-};
+}

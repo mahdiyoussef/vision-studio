@@ -1,30 +1,48 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Project, MediaAsset } from '@vision-studio/shared-types';
-import { fetchProjectMedia, uploadProjectMedia, fetchMediaAnnotations, saveMediaAnnotations, getMediaFileUrl, getMediaThumbnailUrl } from '@/api/mediaApi';
-import { AnnotationCanvas, CanvasAnnotation } from '@/components/annotation/AnnotationCanvas';
+import { downloadLabelMeAnnotations, fetchProjectMedia, uploadProjectMedia, fetchMediaAnnotations, saveMediaAnnotations, getMediaFileUrl, getMediaThumbnailUrl, saveCaptureGroup, AnnotationConflictError, type AnnotationSnapshot } from '@/api/mediaApi';
+import { getProject } from '@/api/projectsApi';
+import { AnnotationCanvas, type AnnotationTool } from '@/components/annotation/AnnotationCanvas';
 import { AutoLabelPanel } from '@/components/annotation/AutoLabelPanel';
+import { KeyboardAnnotationPanel, type KeyboardOverlay } from '@/components/annotation/KeyboardAnnotationPanel';
+import { annotationInputs, recordAnnotations, startAnnotationHistory, stepAnnotationHistory, type AnnotationHistory } from '@/components/annotation/annotationHistory';
+import { readAnnotationDraft, writeAnnotationDraft } from '@/components/annotation/annotationDraft';
+import { shapeTools, type CanvasAnnotation } from '@/components/annotation/annotationGeometry';
+import { LabelingCommands } from '@/components/annotation/LabelingCommands';
+import { defaultLabelingShortcuts, labelingChord, labelingCommandNames, readLabelingShortcuts, type LabelingCommand, type LabelingShortcuts } from '@/components/annotation/labelingShortcuts';
+import { ReviewQueuePanel } from '@/components/annotation/ReviewQueuePanel';
 import { ClassSelector } from '@/components/annotation/ClassSelector';
+import { DatasetImportDialog } from '@/components/datasets/DatasetImportDialog';
+import { CocoImportDialog } from '@/components/datasets/CocoImportDialog';
 import { ExportDatasetModal } from '@/components/annotation/ExportDatasetModal';
 import { QualityLinterModal } from '@/components/annotation/QualityLinterModal';
 import { CameraManagerModal } from '@/components/annotation/CameraManagerModal';
 import { SemanticSearchModal } from '@/components/media/SemanticSearchModal';
-import { importExternalAnnotations, predictSam } from '@/api/studioApi';
+import { autoLabelApply, autoLabelPreview, importExternalAnnotations, predictSam } from '@/api/studioApi';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import {
   Square,
   Pentagon,
+  Circle,
+  Dot,
+  Minus,
+  Spline,
+  Hand,
   MousePointer,
   Save,
   Upload,
   Download,
   Image as ImageIcon,
-  CheckCircle,
-  Clock,
   ArrowLeft,
+  ArrowRight,
+  Keyboard,
+  ClipboardCheck,
+  Command,
+  Undo2,
+  Redo2,
   ShieldAlert,
   FileCode,
-  Wand2,
+  ScanLine,
   Video,
   Search,
 } from 'lucide-react';
@@ -32,159 +50,333 @@ import {
 interface LabelingStudioViewProps {
   project: Project;
   onBackToDashboard: () => void;
+  onProjectChange: (project: Project) => void;
+  initialMediaId?: string;
+  initialAnnotationId?: string;
 }
+
+const drawingTools = [
+  { id: 'select', label: 'Select', Icon: MousePointer },
+  { id: 'box', label: shapeTools.box.label, Icon: Square },
+  { id: 'polygon', label: shapeTools.polygon.label, Icon: Pentagon },
+  { id: 'circle', label: shapeTools.circle.label, Icon: Circle },
+  { id: 'point', label: shapeTools.point.label, Icon: Dot },
+  { id: 'line', label: shapeTools.line.label, Icon: Minus },
+  { id: 'polyline', label: shapeTools.polyline.label, Icon: Spline },
+  { id: 'pan', label: 'Pan', Icon: Hand },
+] as const;
 
 export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
   project,
   onBackToDashboard,
+  onProjectChange,
+  initialMediaId,
+  initialAnnotationId,
 }) => {
   const [mediaAssets, setMediaAssets] = useState<MediaAsset[]>([]);
-  const [activeMediaIndex, setActiveMediaIndex] = useState<number>(0);
+  const [activeMediaId, setActiveMediaId] = useState(initialMediaId ?? '');
   const [isLoadingMedia, setIsLoadingMedia] = useState(true);
+  const [activeTool, setActiveTool] = useState<AnnotationTool>('box');
+  const [activeClassId, setActiveClassId] = useState(project.classes[0]?.id || '');
+  const [histories, setHistories] = useState<Record<string, AnnotationHistory>>({});
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [mediaError, setMediaError] = useState('');
+  const [uploadError, setUploadError] = useState('');
+  const [operationError, setOperationError] = useState('');
+  const [conflicts, setConflicts] = useState<Record<string, boolean>>({});
+  const [draftErrors, setDraftErrors] = useState<Record<string, boolean>>({});
+  const [pendingDrafts, setPendingDrafts] = useState(0);
+  const [keyboardEnabled, setKeyboardEnabled] = useState(!!initialAnnotationId);
+  const [requestedLabel, setRequestedLabel] = useState({ mediaId: initialMediaId, annotationId: initialAnnotationId });
+  const [captureGroup, setCaptureGroup] = useState('');
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [commandsOpen, setCommandsOpen] = useState(false);
+  const [shortcuts, setShortcuts] = useState<LabelingShortcuts>({ ...defaultLabelingShortcuts });
+  const commandsButton = useRef<HTMLButtonElement>(null);
+  const commandsOpener = useRef<HTMLElement | null>(null);
+  const [overlay, setOverlay] = useState<KeyboardOverlay | null>(null);
+  const [keyboardDraft, setKeyboardDraft] = useState(false);
+  const [mouseDraft, setMouseDraft] = useState(false);
+  const geometryDraft = keyboardDraft || mouseDraft;
+  const [reload, setReload] = useState(0);
 
-  // Tools & Annotations State
-  const [activeTool, setActiveTool] = useState<'select' | 'box' | 'polygon'>('box');
-  const [activeClassId, setActiveClassId] = useState<string>(project.classes[0]?.id || '');
-  const [annotations, setAnnotations] = useState<CanvasAnnotation[]>([]);
-  const [isSaving, setIsSaving] = useState(false);
-
-  // Export & Linter Modals
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [cocoImportOpen, setCocoImportOpen] = useState(false);
   const [isLinterModalOpen, setIsLinterModalOpen] = useState(false);
   const [isCameraModalOpen, setIsCameraModalOpen] = useState(false);
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
-  const [isSamRunning, setIsSamRunning] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const annotationFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const activeMedia = mediaAssets[activeMediaIndex] || null;
+  const activeMediaIndex = mediaAssets.findIndex((asset) => asset.id === activeMediaId);
+  const activeMedia = mediaAssets[activeMediaIndex];
+  const history = histories[activeMediaId];
+  const annotations = history?.entries[history.current] ?? [];
+  const dirty = !!history?.current;
+  const conflict = !!conflicts[activeMediaId];
+  const canNavigate = !busy && !geometryDraft;
+  const canEdit = !!history && !busy;
+  const canSave = canEdit && !geometryDraft && !conflict;
+  const bounds = activeMedia?.width && activeMedia.height ? { width: activeMedia.width, height: activeMedia.height } : null;
 
-  const handleRunSamWand = async () => {
-    if (!activeMedia) return;
-    setIsSamRunning(true);
-    try {
-      const imgW = activeMedia.width || 640;
-      const imgH = activeMedia.height || 480;
-      const res = await predictSam(activeMedia.id, [[imgW / 2, imgH / 2]], [1]);
-      if (res.polygons && res.polygons.length > 0) {
-        const poly = res.polygons[0];
-        const newAnn: CanvasAnnotation = {
-          id: `sam_${Date.now()}`,
-          project_class_id: activeClassId,
-          annotation_type: 'polygon',
-          coordinates: { points: poly.map(([x, y]) => ({ x, y })) },
-          bbox: res.bbox,
-          area: res.area,
-        };
-        setAnnotations((prev) => [...prev, newAnn]);
-      }
-    } catch (err) {
-      console.error('SAM 2 prediction failed:', err);
-    } finally {
-      setIsSamRunning(false);
-    }
-  };
+  useEffect(() => {
+    setCaptureGroup(activeMedia?.capture_group ?? '');
+  }, [activeMedia?.id, activeMedia?.capture_group]);
+
+  const setSnapshot = (id: string, snapshot: AnnotationSnapshot) =>
+    setHistories((all) => ({ ...all, [id]: startAnnotationHistory(snapshot) }));
 
   const loadMedia = async () => {
     setIsLoadingMedia(true);
+    setMediaError('');
     try {
       const data = await fetchProjectMedia(project.id);
       setMediaAssets(data);
-      if (data.length > 0) {
-        setActiveMediaIndex(0);
+      if (initialMediaId && !data.some((asset) => asset.id === initialMediaId)) {
+        setStatus('That snapshot image is no longer in this project.');
       }
-    } catch (err) {
-      console.error('Failed to load media:', err);
+      setActiveMediaId((id) => data.some((media) => media.id === id) ? id : data[0]?.id ?? '');
+    } catch (error) {
+      setMediaError(error instanceof Error ? error.message : 'Could not load the project images.');
     } finally {
       setIsLoadingMedia(false);
     }
   };
 
-  useEffect(() => {
-    loadMedia();
-  }, [project.id]);
+  useEffect(() => { void loadMedia(); }, [project.id]);
 
-  // Load annotations when active media changes
   useEffect(() => {
-    if (!activeMedia) return;
-    fetchMediaAnnotations(activeMedia.id)
-      .then((data) => {
-        setAnnotations(
-          data.map((ann) => ({
-            id: ann.id,
-            project_class_id: ann.project_class_id,
-            annotation_type: ann.annotation_type,
-            coordinates: ann.coordinates,
-            bbox: ann.bbox,
-            area: ann.area,
-          }))
-        );
-      })
-      .catch((err) => console.error('Failed to load annotations:', err));
-  }, [activeMedia?.id]);
+    if (!activeMediaId || history) return;
+    let cancelled = false;
+    setLoadError('');
+    fetchMediaAnnotations(activeMediaId).then(async (snapshot) => {
+      const draft = await readAnnotationDraft(activeMediaId).catch(() => {
+        if (!cancelled) setStatus('Could not read the local annotation draft.');
+        return null;
+      });
+      if (cancelled) return;
+      if (!draft) {
+        setSnapshot(activeMediaId, snapshot);
+        return;
+      }
+      setHistories((all) => ({
+        ...all, [activeMediaId]: recordAnnotations(startAnnotationHistory(draft.base), draft.annotations),
+      }));
+      setConflicts((all) => ({ ...all, [activeMediaId]: draft.base.revision !== snapshot.revision }));
+      setStatus('Recovered your annotation draft.');
+    }).catch((error: unknown) => {
+      if (!cancelled) setLoadError(error instanceof Error ? error.message : 'Could not load annotations for this image.');
+    });
+    return () => { cancelled = true; };
+  }, [activeMediaId, history, reload]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void readLabelingShortcuts().then((saved) => {
+      if (!cancelled) setShortcuts(saved);
+    }).catch(() => {
+      if (!cancelled) setStatus('Could not read saved shortcuts. Default shortcuts are active.');
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  const hasUnprotectedWork = geometryDraft || pendingDrafts > 0 || Object.values(draftErrors).some(Boolean);
+  useEffect(() => {
+    if (!hasUnprotectedWork) return;
+    const preventClose = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', preventClose);
+    return () => window.removeEventListener('beforeunload', preventClose);
+  }, [hasUnprotectedWork]);
+
+  const backupDraft = async (id: string, draft: AnnotationHistory | null) => {
+    setPendingDrafts((count) => count + 1);
+    try {
+      await writeAnnotationDraft(id, draft);
+      setDraftErrors((all) => ({ ...all, [id]: false }));
+    } catch {
+      setDraftErrors((all) => ({ ...all, [id]: true }));
+    } finally {
+      setPendingDrafts((count) => count - 1);
+    }
+  };
+
+  const updateDraft = (id: string, draft: AnnotationHistory) => {
+    setHistories((all) => ({ ...all, [id]: draft }));
+    void backupDraft(id, draft);
+  };
+
+  const record = (next: CanvasAnnotation[]) => {
+    if (history) updateDraft(activeMediaId, recordAnnotations(history, next));
+  };
+
+  const stepHistory = (direction: -1 | 1) => {
+    if (!history || !canEdit || geometryDraft) return;
+    updateDraft(activeMediaId, stepAnnotationHistory(history, direction));
+  };
+
+  const selectMedia = (id: string) => {
+    if (!canNavigate || id === activeMediaId) return;
+    setStatus('');
+    setLoadError('');
+    setOperationError('');
+    setActiveMediaId(id);
+  };
+
+  const nextMedia = mediaAssets[activeMediaIndex + 1];
+  const previousMedia = mediaAssets[activeMediaIndex - 1];
 
   const handleBulkUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files || e.target.files.length === 0) return;
+    const files = e.target.files;
+    if (!files?.length) return;
+    setUploadError('');
     try {
-      await uploadProjectMedia(project.id, e.target.files);
-      await loadMedia();
-    } catch (err) {
-      console.error('Upload failed:', err);
+      const result = await uploadProjectMedia(project.id, files);
+      if (result.skipped_count) {
+        const examples = result.skipped_files.slice(0, 3).map(({ filename, reason }) => `${filename} · ${reason}`);
+        setUploadError(`Uploaded ${result.uploaded_count} of ${files.length} images. ${examples.join(' ')}`);
+      }
+      if (result.uploaded_count) await loadMedia();
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : 'Could not upload those images.');
+    } finally {
+      e.target.value = '';
     }
   };
+
+  const runAnnotationOperation = async (operation: () => Promise<void>) => {
+    setBusy(true);
+    setStatus('');
+    setOperationError('');
+    try {
+      await operation();
+    } catch (err) {
+      if (err instanceof AnnotationConflictError) {
+        setConflicts((all) => ({ ...all, [activeMediaId]: true }));
+      } else {
+        setOperationError(err instanceof Error ? err.message : 'The annotation operation failed.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRunSamWand = () => runAnnotationOperation(async () => {
+    if (!bounds || !canEdit) return;
+    const res = await predictSam(activeMediaId, [[bounds.width / 2, bounds.height / 2]], [1]);
+    if (!res.polygons?.[0]?.length) {
+      setStatus('SAM found no polygons.');
+      return;
+    }
+    record([...annotations, {
+      id: crypto.randomUUID(), project_class_id: activeClassId, annotation_type: 'polygon',
+      coordinates: { points: res.polygons[0].map(([x, y]) => [x, y]) },
+      bbox: res.bbox, area: res.area, is_model_generated: true,
+    }]);
+    setStatus('SAM added a polygon to the draft.');
+  });
 
   const handleImportAnnotationFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files || e.target.files.length === 0 || !activeMedia) return;
-    try {
-      const res = await importExternalAnnotations(project.id, activeMedia.id, e.target.files[0]);
-      alert(`Imported ${res.imported_annotations} annotations from external file.`);
-      const data = await fetchMediaAnnotations(activeMedia.id);
-      setAnnotations(
-        data.map((ann) => ({
-          id: ann.id,
-          project_class_id: ann.project_class_id,
-          annotation_type: ann.annotation_type as any,
-          coordinates: ann.coordinates,
-          bbox: ann.bbox,
-          area: ann.area,
-        }))
-      );
-    } catch (err: any) {
-      alert(err.message || 'Failed to import annotations');
-    }
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !canSave || dirty) return;
+    await runAnnotationOperation(async () => {
+      const result = await importExternalAnnotations(project.id, activeMediaId, file);
+      setSnapshot(activeMediaId, await fetchMediaAnnotations(activeMediaId));
+      if (result.new_classes_created.length) {
+        const updated = await getProject(project.id);
+        onProjectChange(updated);
+        if (!activeClassId) setActiveClassId(updated.classes[0]?.id ?? '');
+      }
+      setMediaAssets((previous) => previous.map((media) => media.id === activeMediaId
+        ? { ...media, annotation_status: 'completed' } : media));
+      setStatus(`Imported ${result.imported_annotations} annotations.`);
+    });
   };
 
-  const handleSaveAnnotations = async () => {
-    if (!activeMedia) return;
-    setIsSaving(true);
-    try {
-      await saveMediaAnnotations(
-        activeMedia.id,
-        annotations.map((ann) => ({
-          project_class_id: ann.project_class_id,
-          annotation_type: ann.annotation_type,
-          coordinates: ann.coordinates,
-          bbox: ann.bbox,
-          area: ann.area,
-          is_model_generated: false,
-        }))
-      );
-
-      // Update local asset status badge
-      setMediaAssets((prev) =>
-        prev.map((m, idx) =>
-          idx === activeMediaIndex ? { ...m, annotation_status: annotations.length > 0 ? 'completed' : 'unannotated' } : m
-        )
-      );
-    } catch (err: any) {
-      alert(err.message || 'Failed to save annotations');
-    } finally {
-      setIsSaving(false);
+  const handleAutoLabel = (confidence: number, persist: boolean) => runAnnotationOperation(async () => {
+    if (persist) {
+      await autoLabelApply(activeMediaId, confidence, activeClassId);
+      setSnapshot(activeMediaId, await fetchMediaAnnotations(activeMediaId));
+      setStatus('Model suggestions saved.');
+      return;
     }
+    const suggestions = await autoLabelPreview(activeMediaId, confidence, activeClassId);
+    if (suggestions.length) record([...annotations, ...suggestions.map((ann) => ({
+      ...ann, id: crypto.randomUUID(), is_model_generated: true,
+    }))]);
+    setStatus(`${suggestions.length} suggestions added to the draft.`);
+  });
+
+  const handleSaveAnnotations = async (advance = false) => {
+    if (!canSave || !history) return;
+    await runAnnotationOperation(async () => {
+      const saved = await saveMediaAnnotations(activeMediaId, annotationInputs(history), history.base.revision);
+      setSnapshot(activeMediaId, saved);
+      await backupDraft(activeMediaId, null);
+      setMediaAssets((prev) => prev.map((media) => media.id === activeMediaId
+        ? { ...media, annotation_status: saved.annotations.length ? 'completed' : 'unannotated' }
+        : media));
+      if (advance && nextMedia) selectMedia(nextMedia.id);
+      setStatus('Annotations saved.');
+    });
   };
+
+  const reloadSavedAnnotations = () => runAnnotationOperation(async () => {
+    setSnapshot(activeMediaId, await fetchMediaAnnotations(activeMediaId));
+    await backupDraft(activeMediaId, null);
+    setConflicts((all) => ({ ...all, [activeMediaId]: false }));
+    setStatus('Loaded the saved annotations.');
+  });
+
+  const toggleKeyboard = () => { setKeyboardEnabled((enabled) => !enabled); setReviewOpen(false); };
+  const toggleReview = () => { setReviewOpen((open) => !open); setKeyboardEnabled(false); };
+  const openCommands = (opener: HTMLElement) => {
+    commandsOpener.current = opener;
+    setCommandsOpen(true);
+  };
+  const command = (id: LabelingCommand, enabled: boolean, run: () => void) => ({
+    id, label: labelingCommandNames[id], enabled, run,
+  });
+  const commands = [
+    command('save', canSave, () => void handleSaveAnnotations()),
+    command('saveNext', canSave && !!nextMedia, () => void handleSaveAnnotations(true)),
+    command('undo', canEdit && !geometryDraft && !!history?.current, () => stepHistory(-1)),
+    command('redo', canEdit && !geometryDraft && !!history && history.current < history.entries.length - 1, () => stepHistory(1)),
+    command('previous', canNavigate && !!previousMedia, () => selectMedia(previousMedia.id)),
+    command('next', canNavigate && !!nextMedia, () => selectMedia(nextMedia.id)),
+    { label: keyboardEnabled ? 'Hide keyboard labeling' : 'Show keyboard labeling', enabled: !!bounds && canEdit && !geometryDraft, run: toggleKeyboard },
+    { label: reviewOpen ? 'Hide review queue' : 'Show review queue', enabled: !!activeMedia && !busy && !geometryDraft, run: toggleReview },
+    { label: 'Import images', enabled: !busy, run: () => fileInputRef.current?.click() },
+    { label: 'Export dataset', enabled: !busy, run: () => setIsExportModalOpen(true) },
+  ];
 
   return (
-    <div className="flex h-screen bg-slate-950 text-slate-100 overflow-hidden">
+    <div className="labeling-workspace"
+      onKeyDown={(event) => {
+        const target = event.target as HTMLElement;
+        if (event.defaultPrevented || event.repeat || commandsOpen ||
+          target.closest('input, textarea, select, [contenteditable], [role="dialog"]') ||
+          isExportModalOpen || isLinterModalOpen || isCameraModalOpen || isSearchModalOpen || cocoImportOpen) return;
+        const chord = labelingChord(event.nativeEvent);
+        if (!chord) return;
+        if (chord === shortcuts.commands) {
+          event.preventDefault();
+          openCommands(target);
+          return;
+        }
+        const action = commands.find((item) => 'id' in item && item.id && shortcuts[item.id] === chord)
+          ?? (chord === 'mod+y' && shortcuts.redo === defaultLabelingShortcuts.redo ? commands.find((item) => 'id' in item && item.id === 'redo') : undefined);
+        if (action) {
+          event.preventDefault();
+          if (action.enabled) action.run();
+        }
+      }}>
       {/* Hidden File Input for Image Import */}
       <input
         type="file"
@@ -207,56 +399,63 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
       />
 
       {/* Left Media Thumbnail Sidebar */}
-      <div className="w-64 border-r border-slate-800 bg-slate-900/80 flex flex-col justify-between">
-        <div>
-          <div className="p-4 border-b border-slate-800 flex items-center justify-between">
+      <aside className="labeling-library" aria-label="Image library">
+          <div className="labeling-library-header">
             <Button
               variant="ghost"
               size="sm"
-              onClick={onBackToDashboard}
+              disabled={busy}
+              onClick={() => {
+                if (!hasUnprotectedWork || window.confirm('Some changes have no local backup. Leave the labeling studio?')) {
+                  onBackToDashboard();
+                }
+              }}
               className="text-xs text-slate-400 hover:text-slate-200"
             >
-              <ArrowLeft className="h-4 w-4 mr-1" /> Dashboard
+              <ArrowLeft size={15} aria-hidden="true" /> Projects
             </Button>
-            <span className="text-xs font-semibold text-slate-300">
-              {mediaAssets.length} Assets
-            </span>
+            <span className="font-mono text-xs text-slate-400">{mediaAssets.length} {mediaAssets.length === 1 ? 'image' : 'images'}</span>
           </div>
 
           <div className="p-3">
             <Button
               data-testid="btn-upload-images"
               size="sm"
+              variant={mediaAssets.length ? 'outline' : 'default'}
               onClick={() => fileInputRef.current?.click()}
-              className="w-full bg-blue-600 hover:bg-blue-500 text-white text-xs"
+              className="w-full"
             >
-              <Upload className="h-3.5 w-3.5 mr-1.5" /> Upload Image Folder
+              <Upload size={15} aria-hidden="true" /> Upload images
             </Button>
           </div>
 
+          <div className="px-3 pb-3">
+            <Button size="sm" variant="outline" className="w-full" onClick={() => setImportOpen(true)}>Import folder or ZIP</Button>
+            <Button size="sm" variant="outline" className="mt-2 w-full" disabled={dirty || geometryDraft || busy} onClick={() => setCocoImportOpen(true)}>Import COCO annotations</Button>
+          </div>
+
           {/* Media Grid List */}
-          <div className="overflow-y-auto max-h-[calc(100vh-140px)] px-3 space-y-2">
+          <div className="labeling-images">
             {isLoadingMedia ? (
               <div className="text-center py-6 text-xs text-slate-500">Loading assets...</div>
             ) : (
               mediaAssets.map((media, idx) => {
                 const isActive = idx === activeMediaIndex;
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={media.id}
-                    onClick={() => setActiveMediaIndex(idx)}
+                    aria-current={isActive ? 'true' : undefined}
+                    disabled={!canNavigate}
+                    onClick={() => selectMedia(media.id)}
                     data-testid={`media-thumb-${media.id}`}
-                    className={`p-2 rounded-lg border cursor-pointer transition-all flex items-center gap-2.5 ${
-                      isActive
-                        ? 'bg-blue-600/10 border-blue-500/50 ring-1 ring-blue-500/30'
-                        : 'bg-slate-950/40 border-slate-800 hover:bg-slate-800/50'
-                    }`}
+                    className="labeling-image-row"
                   >
                     <div className="w-10 h-10 rounded bg-slate-800 flex items-center justify-center overflow-hidden shrink-0 border border-slate-700/50">
                       {media.thumbnail_path ? (
                         <img
                           src={getMediaThumbnailUrl(media.id)}
-                          alt={media.filename}
+                          alt=""
                           className="w-full h-full object-cover"
                           onError={(e) => {
                             (e.target as HTMLImageElement).style.display = 'none';
@@ -269,58 +468,39 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
 
                     <div className="min-w-0 flex-1">
                       <div className="text-xs font-medium text-slate-200 truncate">{media.filename}</div>
-                      <div className="flex items-center gap-1 mt-1">
-                        {media.annotation_status === 'completed' ? (
-                          <Badge variant="outline" className="text-[10px] bg-emerald-500/10 border-emerald-500/30 text-emerald-400 py-0 px-1.5">
-                            <CheckCircle className="h-2.5 w-2.5 mr-1" /> Labeled
-                          </Badge>
+                      <div className="mt-1 text-[11px] text-slate-400">
+                        {histories[media.id]?.current ? (
+                          <span className="text-brand-300">Unsaved</span>
+                        ) : media.annotation_status === 'completed' ? (
+                          <span className="text-emerald-400">Labeled</span>
                         ) : (
-                          <Badge variant="outline" className="text-[10px] bg-amber-500/10 border-amber-500/30 text-amber-400 py-0 px-1.5">
-                            <Clock className="h-2.5 w-2.5 mr-1" /> Unlabeled
-                          </Badge>
+                          <span>Unlabeled</span>
                         )}
                       </div>
                     </div>
-                  </div>
+                  </button>
                 );
               })
             )}
           </div>
-        </div>
-      </div>
+      </aside>
 
       {/* Main Studio Area */}
-      <div className="flex-1 flex flex-col">
+      <div className="labeling-editor">
         {/* Top Control Bar */}
-        <div className="h-14 border-b border-slate-800 bg-slate-900/90 px-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
+        <div className="labeling-toolbar">
+          <div className="labeling-tool-selection">
             {/* Annotation Tool Modes */}
-            <div className="flex bg-slate-950 border border-slate-800 rounded-lg p-0.5">
-              <button
-                onClick={() => setActiveTool('select')}
-                className={`p-1.5 rounded ${activeTool === 'select' ? 'bg-slate-800 text-blue-400' : 'text-slate-400 hover:text-slate-200'}`}
-                title="Select Tool"
-              >
-                <MousePointer className="h-4 w-4" />
-              </button>
-
-              <button
-                onClick={() => setActiveTool('box')}
-                data-testid="tool-box"
-                className={`p-1.5 rounded ${activeTool === 'box' ? 'bg-slate-800 text-blue-400' : 'text-slate-400 hover:text-slate-200'}`}
-                title="Bounding Box Tool"
-              >
-                <Square className="h-4 w-4" />
-              </button>
-
-              <button
-                onClick={() => setActiveTool('polygon')}
-                data-testid="tool-polygon"
-                className={`p-1.5 rounded ${activeTool === 'polygon' ? 'bg-slate-800 text-blue-400' : 'text-slate-400 hover:text-slate-200'}`}
-                title="Polygon Mask Tool"
-              >
-                <Pentagon className="h-4 w-4" />
-              </button>
+            <div className="shape-tools mouse-shape-tools" role="group" aria-label="Drawing tools">
+              {drawingTools.map(({ id, label, Icon }) => (
+                <button key={id} type="button" data-testid={`tool-${id}`} title={label}
+                  disabled={busy || keyboardDraft || (mouseDraft && activeTool !== id)}
+                  className={activeTool === id ? 'is-active' : ''}
+                  aria-pressed={activeTool === id} onClick={() => setActiveTool(id)}>
+                  <Icon size={14} aria-hidden="true" />
+                  <span>{label}</span>
+                </button>
+              ))}
             </div>
 
             {/* Class Selector Bar */}
@@ -331,67 +511,67 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
             />
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="labeling-toolbar-actions">
             <Button
               variant="outline"
               size="sm"
               onClick={handleRunSamWand}
-              disabled={isSamRunning || !activeMedia}
-              className="border-indigo-500/30 text-indigo-400 hover:bg-indigo-500/10 text-xs"
+              disabled={!canEdit || !bounds || !activeClassId || geometryDraft}
               title="SAM 2: Auto-Segment foreground object at center"
             >
-              <Wand2 className={`h-3.5 w-3.5 mr-1 ${isSamRunning ? 'animate-spin' : ''}`} />
-              {isSamRunning ? 'Segmenting...' : 'SAM 2 Auto-Seg'}
+              <ScanLine className="h-3.5 w-3.5 mr-1" />
+              SAM 2 segment
             </Button>
 
             <Button
               variant="outline"
               size="sm"
               onClick={() => setIsCameraModalOpen(true)}
-              className="border-sky-500/30 text-sky-400 hover:bg-sky-500/10 text-xs"
               title="Connect RTSP / IP Camera and grab frames"
             >
-              <Video className="h-3.5 w-3.5 mr-1" /> RTSP Cameras
+              <Video className="h-3.5 w-3.5" /> RTSP cameras
             </Button>
 
             <Button
               variant="outline"
               size="sm"
               onClick={() => setIsSearchModalOpen(true)}
-              className="border-indigo-500/30 text-indigo-400 hover:bg-indigo-500/10 text-xs"
               title="Local Semantic Image Search & Clustering (F20)"
             >
-              <Search className="h-3.5 w-3.5 mr-1" /> Semantic Search
+              <Search className="h-3.5 w-3.5" /> Semantic search
             </Button>
 
             <Button
               variant="outline"
               size="sm"
               onClick={() => setIsLinterModalOpen(true)}
-              className="border-amber-500/30 text-amber-400 hover:bg-amber-500/10 text-xs"
               title="Audit dataset annotations for bugs and noise"
             >
-              <ShieldAlert className="h-3.5 w-3.5 mr-1" /> Quality Linter
+              <ShieldAlert className="h-3.5 w-3.5" /> Quality linter
             </Button>
 
             <Button
               variant="outline"
               size="sm"
               onClick={() => annotationFileInputRef.current?.click()}
-              disabled={!activeMedia}
+              disabled={!canSave || dirty}
               className="border-slate-700 text-slate-300 hover:bg-slate-800 text-xs"
-              title="Import Pascal VOC, CVAT XML, or LabelMe JSON"
+              title="Import LabelMe JSON, Pascal VOC, or CVAT XML"
             >
-              <FileCode className="h-3.5 w-3.5 mr-1" /> Import VOC/XML
+              <FileCode className="h-3.5 w-3.5 mr-1" /> Import labels
+            </Button>
+            <Button variant="outline" size="sm" disabled={!activeMedia || !canSave || dirty || !annotations.length}
+              title="Download saved annotations for this image"
+              onClick={() => void runAnnotationOperation(() => downloadLabelMeAnnotations(activeMediaId, activeMedia.filename))}>
+              <Download size={14} aria-hidden="true" /> LabelMe JSON
             </Button>
 
-            <AutoLabelPanel mediaId={activeMedia?.id} classId={activeClassId} onPreview={setAnnotations} />
+            <AutoLabelPanel disabled={!canEdit || geometryDraft} canApply={canSave && !dirty} onRequest={handleAutoLabel} />
             <Button
               data-testid="btn-save-annotations"
               size="sm"
-              onClick={handleSaveAnnotations}
-              disabled={isSaving || !activeMedia}
-              className="bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs"
+              onClick={() => void handleSaveAnnotations()}
+              disabled={!canSave}
             >
               <Save className="h-3.5 w-3.5 mr-1.5" /> Save Annotations
             </Button>
@@ -399,34 +579,165 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
             <Button
               data-testid="btn-open-export"
               size="sm"
+              variant="outline"
               onClick={() => setIsExportModalOpen(true)}
-              className="bg-blue-600 hover:bg-blue-500 text-white font-medium text-xs"
             >
               <Download className="h-3.5 w-3.5 mr-1.5" /> Export Dataset
             </Button>
           </div>
         </div>
 
-        {/* Konva Annotation Canvas */}
-        <div className="flex-1 relative">
+        {activeMedia && (
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-800 bg-slate-900/80 px-4 py-2">
+            <Button ref={commandsButton} type="button" variant="outline" size="sm"
+              onClick={(event) => openCommands(event.currentTarget)}>
+              <Command className="mr-1.5 h-4 w-4" /> Commands
+            </Button>
+            <Button type="button" variant="outline" size="sm" disabled={!bounds || !canEdit || geometryDraft}
+              aria-pressed={keyboardEnabled} onClick={toggleKeyboard}>
+              <Keyboard className="mr-1.5 h-4 w-4" /> Keyboard labeling
+            </Button>
+            <Button type="button" variant="outline" size="sm" disabled={geometryDraft || busy}
+              aria-pressed={reviewOpen} onClick={toggleReview}>
+              <ClipboardCheck className="mr-1.5 h-4 w-4" /> Review queue
+            </Button>
+            <Button type="button" variant="ghost" size="sm" disabled={!canEdit || geometryDraft || !history?.current}
+              onClick={() => stepHistory(-1)}><Undo2 className="mr-1 h-4 w-4" /> Undo</Button>
+            <Button type="button" variant="ghost" size="sm" disabled={!canEdit || geometryDraft || !history || history.current === history.entries.length - 1}
+              onClick={() => stepHistory(1)}><Redo2 className="mr-1 h-4 w-4" /> Redo</Button>
+            <span className="min-w-24 grow text-xs text-slate-300" role="status">
+              {busy ? 'Working…' : status || (geometryDraft ? 'Finish or cancel the shape to continue.' : dirty ? 'Unsaved annotations' : '')}
+            </span>
+            <span className="text-xs tabular-nums text-slate-400">{activeMediaIndex + 1} / {mediaAssets.length}</span>
+            <Button type="button" variant="ghost" size="sm" disabled={!canNavigate || !previousMedia}
+              onClick={() => selectMedia(previousMedia.id)}><ArrowLeft className="mr-1 h-4 w-4" /> Previous image</Button>
+            <Button type="button" variant="ghost" size="sm" disabled={!canNavigate || !nextMedia}
+              onClick={() => selectMedia(nextMedia.id)}>Next image <ArrowRight className="ml-1 h-4 w-4" /></Button>
+            <Button type="button" variant="outline" size="sm" disabled={!canSave || !nextMedia}
+              onClick={() => void handleSaveAnnotations(true)}>Save and next</Button>
+          </div>
+        )}
+
+        {mediaError && (
+          <div role="alert" className="flex items-center justify-between gap-3 px-4 py-2 text-xs text-rose-300">
+            <p>{mediaError}</p>
+            <Button variant="outline" size="sm" onClick={() => void loadMedia()}>Retry loading images</Button>
+          </div>
+        )}
+        {uploadError && (
+          <div role="alert" className="flex items-center justify-between gap-3 px-4 py-2 text-xs text-amber-200">
+            <p>{uploadError}</p>
+            <Button variant="ghost" size="sm" onClick={() => setUploadError('')}>Dismiss upload notice</Button>
+          </div>
+        )}
+        {operationError && <p role="alert" className="px-4 py-2 text-xs text-rose-300">{operationError}</p>}
+        {conflict && (
+          <div role="alert" className="flex items-center justify-between gap-3 border-b border-amber-500/30 bg-amber-950/30 px-4 py-2 text-xs text-amber-200">
+            <p>Another save changed this image. Your draft is still open.</p>
+            <Button variant="outline" size="sm" disabled={busy || geometryDraft} onClick={reloadSavedAnnotations}>Discard draft and reload</Button>
+          </div>
+        )}
+        {activeMedia && (
+          <details className="border-y border-slate-800 px-4 py-2 text-xs text-slate-300">
+            <summary className="w-fit cursor-pointer select-none">
+              Capture group{activeMedia.capture_group ? ` · ${activeMedia.capture_group}` : ''}
+            </summary>
+            <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={(event) => {
+              event.preventDefault();
+              void runAnnotationOperation(async () => {
+                const updated = await saveCaptureGroup(activeMedia.id, captureGroup.trim());
+                setMediaAssets((current) => current.map((image) => image.id === updated.id ? updated : image));
+                setStatus('Capture group saved.');
+              });
+            }}>
+              <label className="block">Capture sequence
+                <input className="ml-2 rounded border border-slate-700 bg-slate-950 p-1.5" value={captureGroup} maxLength={100}
+                  onChange={(event) => setCaptureGroup(event.target.value)} disabled={!canNavigate} />
+              </label>
+              <Button size="sm" variant="outline" type="submit" disabled={!canNavigate || captureGroup.trim() === (activeMedia.capture_group ?? '')}>Save capture group</Button>
+              <span className="text-slate-400">Images in the same group stay in one split.</span>
+            </form>
+          </details>
+        )}
+        {draftErrors[activeMediaId] && (
+          <div role="alert" className="flex items-center justify-between gap-3 border-b border-amber-500/30 bg-amber-950/30 px-4 py-2 text-xs text-amber-200">
+            <p>Could not update the local annotation backup.</p>
+            <Button variant="outline" size="sm" disabled={busy} onClick={() => void backupDraft(activeMediaId, history ?? null)}>Retry draft backup</Button>
+          </div>
+        )}
+        {loadError && (
+          <div role="alert" className="flex items-center justify-between gap-3 border-b border-amber-500/30 px-4 py-2 text-xs text-amber-200">
+            <p>{loadError}</p>
+            <Button variant="outline" size="sm" onClick={() => { setLoadError(''); setReload((count) => count + 1); }}>Retry loading annotations</Button>
+          </div>
+        )}
+
+        <div className="labeling-canvas-area">
           {activeMedia ? (
-            <AnnotationCanvas
-              imageUrl={getMediaFileUrl(activeMedia.id)}
-              classes={project.classes}
-              activeClassId={activeClassId}
-              activeTool={activeTool}
-              annotations={annotations}
-              onAnnotationsChange={setAnnotations}
-            />
+            <>
+              <div className="labeling-image-stage">
+                <div className="labeling-image-info">
+                  <span title={activeMedia.filename}>{activeMedia.filename}</span>
+                  {bounds && <span>{bounds.width} × {bounds.height} px</span>}
+                </div>
+                <div className="labeling-stage-content"><AnnotationCanvas
+                  key={activeMedia.id}
+                  imageUrl={getMediaFileUrl(activeMedia.id)}
+                  classes={project.classes}
+                  activeClassId={activeClassId}
+                  activeTool={activeTool}
+                  annotations={annotations}
+                  onAnnotationsChange={record}
+                  keyboardOverlay={keyboardEnabled ? overlay : null}
+                  onPointerDraftChange={setMouseDraft}
+                  disabled={!canEdit || keyboardDraft}
+                /></div>
+              </div>
+              {(reviewOpen || (keyboardEnabled && bounds && history)) && <div className="labeling-inspectors">
+              {reviewOpen && (
+                <ReviewQueuePanel projectId={project.id} mediaId={activeMediaId} revision={history?.base.revision}
+                  blocked={!canEdit || dirty || geometryDraft || conflict} canNavigate={canNavigate} onSelectMedia={selectMedia} onSavingChange={setBusy} />
+              )}
+              {keyboardEnabled && bounds && history && (
+                <KeyboardAnnotationPanel
+                  key={`${activeMedia.id}:${history.base.revision}:${requestedLabel.annotationId ?? ''}`}
+                  bounds={bounds}
+                  annotations={annotations}
+                  classes={project.classes}
+                  activeClassId={activeClassId}
+                  onChange={record}
+                  onOverlay={setOverlay}
+                  onDraftChange={setKeyboardDraft}
+                  initialAnnotationId={activeMedia.id === requestedLabel.mediaId ? requestedLabel.annotationId : undefined}
+                  disabled={busy || mouseDraft}
+                />
+              )}
+              </div>}
+            </>
           ) : (
-            <div className="flex flex-col items-center justify-center h-full text-slate-500 text-xs">
-              <ImageIcon className="h-10 w-10 mb-2 opacity-50" />
-              <span>No image selected. Upload or select an asset from the left panel.</span>
+            <div className="inspection-empty canvas-well grow">
+              <ImageIcon size={30} aria-hidden="true" />
+              <span>{isLoadingMedia ? 'Loading images…' : 'Upload or select an image to start labeling.'}</span>
             </div>
           )}
         </div>
       </div>
 
+      <LabelingCommands open={commandsOpen} onOpenChange={setCommandsOpen} commands={commands}
+        onCloseFocus={() => {
+          const opener = commandsOpener.current;
+          if (opener?.isConnected && !opener.matches(':disabled')) opener.focus();
+          else commandsButton.current?.focus();
+        }}
+        shortcuts={shortcuts} onShortcutsChange={setShortcuts} />
+
+      <DatasetImportDialog projectId={project.id} open={importOpen} onClose={() => setImportOpen(false)} onImported={() => void loadMedia()} />
+      {cocoImportOpen && <CocoImportDialog project={project} onClose={() => setCocoImportOpen(false)}
+        onImported={(ids) => {
+          const touched = new Set(ids);
+          setHistories((current) => Object.fromEntries(Object.entries(current).filter(([id, draft]) => !touched.has(id) || draft.current)));
+          void loadMedia();
+        }} />}
       <ExportDatasetModal
         projectId={project.id}
         projectName={project.name}
@@ -438,6 +749,15 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
         projectId={project.id}
         isOpen={isLinterModalOpen}
         onClose={() => setIsLinterModalOpen(false)}
+        onOpenIssue={canNavigate ? (mediaId, annotationId) => {
+          selectMedia(mediaId);
+          setRequestedLabel({ mediaId, annotationId });
+          if (annotationId) {
+            setKeyboardEnabled(true);
+            setReviewOpen(false);
+          }
+          setIsLinterModalOpen(false);
+        } : undefined}
       />
 
       {isCameraModalOpen && (
@@ -458,7 +778,7 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
           onSelectMedia={(id) => {
             const idx = mediaAssets.findIndex((m) => m.id === id);
             if (idx !== -1) {
-              setActiveMediaIndex(idx);
+              selectMedia(id);
               setIsSearchModalOpen(false);
             }
           }}

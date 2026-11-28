@@ -2,10 +2,13 @@
   "name": "@vision-studio/desktop",
   "version": "1.0.0",
   "private": true,
+  "description": "VisionStudio desktop workspace for computer vision projects.",
   "main": "dist/main.js",
   "scripts": {
     "dev": "tsc && electron .",
-    "build": "tsc && electron-builder"
+    "test": "tsc && node --test --test-isolation=none tests/*.test.cjs",
+    "build": "tsc && node scripts/build-backend.mjs && node scripts/package-desktop.mjs",
+    "package:dir": "tsc && node scripts/build-backend.mjs && node scripts/package-desktop.mjs --dir"
   },
   "dependencies": {
     "electron-is-dev": "^3.0.1"
@@ -17,12 +20,22 @@
   },
   "build": {
     "appId": "ai.visionstudio.app",
-    "productName": "CV Studio",
+    "productName": "Vision Studio",
+    "artifactName": "visionstudio-${version}-${os}-${arch}.${ext}",
+    "npmRebuild": false,
     "directories": {
       "output": "../../dist"
     },
     "files": [
-      "dist/**/*"
-    ]
+      "dist/**/*",
+      "startup/**/*"
+    ],
+    "extraResources": [
+      { "from": "../frontend/dist", "to": "renderer" },
+      { "from": "build/backend/visionstudio-api", "to": "backend" }
+    ],
+    "linux": { "target": ["tar.gz"], "category": "Graphics", "executableName": "visionstudio" },
+    "mac": { "target": ["dmg"], "category": "public.app-category.developer-tools" },
+    "win": { "target": ["nsis"] }
   }
 }

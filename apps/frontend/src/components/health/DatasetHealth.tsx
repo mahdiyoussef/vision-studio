@@ -13,7 +13,7 @@ export const DatasetHealth: React.FC<{ projectId?: string }> = ({ projectId }) =
   const sevColor = (s: string) => s === 'critical' ? 'text-rose-400 border-rose-500/40 bg-rose-500/10' : s === 'warning' ? 'text-amber-400 border-amber-500/40 bg-amber-500/10' : 'text-sky-400 border-sky-500/40 bg-sky-500/10';
   return (
     <div className="p-4 bg-slate-900/70 border border-slate-800 rounded-xl space-y-3" data-testid="dataset-health">
-      <h3 className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-2">
+      <h3 className="text-xs font-semibold text-slate-200 flex items-center gap-2">
         <HeartPulse className="h-4 w-4 text-emerald-400" /> Dataset Health · {health.image_count} imgs / {health.annotation_count} anns
       </h3>
       <div className="flex flex-wrap gap-2">

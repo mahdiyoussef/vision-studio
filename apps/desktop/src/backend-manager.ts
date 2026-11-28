@@ -1,88 +1,128 @@
-import { spawn, ChildProcess } from 'child_process';
-import path from 'path';
-import http from 'http';
+import { spawn, type ChildProcessByStdio } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdir, appendFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import type { Readable, Writable } from 'node:stream';
+
+export interface BackendConnection {
+  origin: string;
+  token: string;
+}
+
+interface BackendOptions {
+  executable: string;
+  args: string[];
+  dataDir: string;
+  startupTimeoutMs?: number;
+  onExit: (message: string) => void;
+}
+
+type BackendProcess = ChildProcessByStdio<Writable, Readable, Readable>;
+const STARTUP_PREFIX = 'VISIONSTUDIO_READY ';
+export const SESSION_HEADER = 'X-VisionStudio-Session';
 
 export class BackendManager {
-  private process: ChildProcess | null = null;
-  private port: number;
-  private host: string;
+  private child?: BackendProcess;
+  private startup?: Promise<BackendConnection>;
+  private stopping = false;
 
-  constructor(port = 8000, host = '127.0.0.1') {
-    this.port = port;
-    this.host = host;
-  }
+  constructor(private readonly options: BackendOptions) {}
 
-  public async start(): Promise<void> {
-    const isDev = process.env.NODE_ENV !== 'production';
-    const rootDir = path.resolve(__dirname, '../../..');
-
-    const pythonExecutable = isDev
-      ? path.join(rootDir, '.venv/bin/python3')
-      : 'python3';
-
-    console.log(`[BackendManager] Starting FastAPI backend on http://${this.host}:${this.port}...`);
-
-    this.process = spawn(
-      pythonExecutable,
-      ['-m', 'uvicorn', 'services.api.main:app', '--host', this.host, '--port', this.port.toString()],
-      {
-        cwd: rootDir,
-        env: {
-          ...process.env,
-          PYTHONPATH: rootDir,
-        },
-      }
-    );
-
-    this.process.stdout?.on('data', (data) => {
-      console.log(`[FastAPI stdout]: ${data.toString().trim()}`);
-    });
-
-    this.process.stderr?.on('data', (data) => {
-      console.error(`[FastAPI stderr]: ${data.toString().trim()}`);
-    });
-
-    this.process.on('close', (code) => {
-      console.log(`[BackendManager] FastAPI process exited with code ${code}`);
-      this.process = null;
-    });
-
-    // Wait for health check confirmation
-    await this.waitForHealth(15000);
-  }
-
-  public stop(): void {
-    if (this.process) {
-      console.log('[BackendManager] Stopping FastAPI backend process...');
-      this.process.kill('SIGTERM');
-      this.process = null;
+  start(): Promise<BackendConnection> {
+    if (!this.startup) {
+      this.stopping = false;
+      this.startup = this.launch().catch(async (error: unknown) => {
+        await this.stop();
+        throw error;
+      });
     }
+    return this.startup;
   }
 
-  private async waitForHealth(timeoutMs: number): Promise<void> {
-    const startTime = Date.now();
-    while (Date.now() - startTime < timeoutMs) {
-      try {
-        const isHealthy = await this.checkHealth();
-        if (isHealthy) {
-          console.log('[BackendManager] FastAPI backend is healthy!');
+  private async launch(): Promise<BackendConnection> {
+    const { executable, args, dataDir, startupTimeoutMs = 15000 } = this.options;
+    await mkdir(dataDir, { recursive: true });
+    if (this.stopping) throw new Error('Backend startup was cancelled.');
+
+    const token = randomBytes(32).toString('hex');
+    const env = { ...process.env, VISIONSTUDIO_DESKTOP_SESSION: token };
+    delete (env as NodeJS.ProcessEnv).PYTHONPATH;
+    delete (env as NodeJS.ProcessEnv).PYTHONHOME;
+    const child = spawn(executable, args, {
+      cwd: dataDir, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    this.child = child;
+    // An already-closed pipe can report EPIPE while the parent is shutting down.
+    child.stdin.on('error', () => {});
+    child.stderr.on('data', (chunk: Buffer) => {
+      void appendFile(join(dataDir, 'backend.log'), chunk).catch(() => {});
+    });
+
+    return new Promise((resolve, reject) => {
+      let ready = false;
+      let checking = false;
+      let settled = false;
+      const lines = createInterface({ input: child.stdout });
+      const fail = (message: string) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(new Error(message));
+      };
+      const timer = setTimeout(() => fail('The backend did not become ready in time.'), startupTimeoutMs);
+      child.once('error', (error: NodeJS.ErrnoException) => fail(`Could not start the bundled backend (${error.code ?? error.name}).`));
+      child.once('close', (code, signal) => {
+        lines.close();
+        if (this.child === child) this.child = undefined;
+        const message = `The backend stopped (${signal ?? `exit ${code ?? 'unknown'}`}).`;
+        if (!ready) fail(message);
+        else {
+          this.startup = undefined;
+          if (!this.stopping) this.options.onExit(message);
+        }
+      });
+      lines.on('line', async (line) => {
+        if (line.startsWith('VISIONSTUDIO_STARTUP_ERROR ')) {
+          fail(line.slice('VISIONSTUDIO_STARTUP_ERROR '.length, 500));
           return;
         }
-      } catch {
-        // Retry
-      }
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    }
-    console.warn('[BackendManager] FastAPI health check timed out. Proceeding anyway...');
+        if (settled || checking || !line.startsWith(STARTUP_PREFIX)) return;
+        const payload = line.slice(STARTUP_PREFIX.length);
+        const port = Number(payload);
+        if (!/^\d{1,5}$/.test(payload) || port < 1 || port > 65535) {
+          fail('The backend reported an invalid local port.');
+          return;
+        }
+        checking = true;
+        const origin = `http://127.0.0.1:${port}`;
+        try {
+          const health = await fetch(`${origin}/health`, {
+            headers: { [SESSION_HEADER]: token }, redirect: 'error',
+            signal: AbortSignal.timeout(Math.min(startupTimeoutMs, 3000)),
+          });
+          if (!health.ok || (await health.json()).status !== 'ok') throw new Error('Invalid health response');
+          if (settled || this.stopping) return;
+          ready = settled = true;
+          clearTimeout(timer);
+          resolve({ origin, token });
+        } catch {
+          fail('The bundled backend did not pass its health check.');
+        }
+      });
+    });
   }
 
-  public checkHealth(): Promise<boolean> {
-    return new Promise((resolve) => {
-      const req = http.get(`http://${this.host}:${this.port}/health`, (res) => {
-        resolve(res.statusCode === 200);
+  async stop(): Promise<void> {
+    this.stopping = true;
+    const child = this.child;
+    if (child) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => child.kill('SIGKILL'), 5000);
+        child.once('close', () => { clearTimeout(timer); resolve(); });
+        child.stdin.end();
       });
-      req.on('error', () => resolve(false));
-      req.end();
-    });
+    }
+    this.startup = undefined;
   }
 }

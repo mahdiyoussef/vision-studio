@@ -74,3 +74,4 @@ class PluginManager:
 
 # Singleton instance
 plugin_manager = PluginManager()
+

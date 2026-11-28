@@ -1,13 +1,7 @@
-"""Auto-label service: YOLO pre-label + SAM-style click-to-mask, local-first.
-
-Tries real `ultralytics` YOLO when installed; otherwise falls back to a
-deterministic center-prior heuristic so the API contract + frontend work in CI
-without torch. SAM click-to-mask is implemented as a geometry snap (centered
-box around click, clamped to image) — swap with MobileSAM/SAM2-tiny ONNX when
-weights are vendored under storage/models/.
-"""
+"""Generate YOLO proposals with a local model and geometric boxes from clicks."""
 import os
-from typing import Dict, List, Optional
+from typing import Dict, List
+from services.api.services.ml_execution import MLUnavailable, require_checkpoint
 
 STORAGE_DIR = os.path.abspath("./storage")
 MODELS_DIR = os.path.join(STORAGE_DIR, "models")
@@ -25,8 +19,10 @@ def _try_yolo_detections(image_path: str, conf: float, target_class_idx: int = 0
             os.path.join(MODELS_DIR, "yolov8n.pt"),
             os.path.join(MODELS_DIR, "yolo11n.pt"),
         ]
-        weights = next((p for p in local_candidates if os.path.exists(p)), "yolov8n.pt")
-        model = YOLO(weights)
+        weights = next((p for p in local_candidates if os.path.isfile(p)), None)
+        if weights is None:
+            return None
+        model = YOLO(str(require_checkpoint(weights)))
         results = model.predict(image_path, conf=conf, verbose=False)
         out = []
         for r in results:
@@ -52,17 +48,11 @@ def propose_boxes(
     confidence: float = 0.35,
 ) -> List[Dict]:
     dets = _try_yolo_detections(image_path, confidence)
-    if dets:
-        return [
-            {"x": x1, "y": y1, "w": max(4.0, x2 - x1), "h": max(4.0, y2 - y1), "confidence": c}
-            for (x1, y1, x2, y2, c) in dets
-        ]
-    # Deterministic fallback: two center-prior boxes scaled to image.
-    # Stable across runs so e2e + frontend snapshots don't flake.
-    w, h = float(img_w or 640), float(img_h or 480)
+    if dets is None:
+        raise MLUnavailable("Auto-label requires a working local YOLO model and runtime.")
     return [
-        {"x": round(w * 0.28, 1), "y": round(h * 0.30, 1), "w": round(w * 0.30, 1), "h": round(h * 0.34, 1), "confidence": round(max(confidence, 0.62), 3)},
-        {"x": round(w * 0.58, 1), "y": round(h * 0.45, 1), "w": round(w * 0.22, 1), "h": round(h * 0.28, 1), "confidence": round(max(confidence - 0.1, 0.41), 3)},
+        {"x": x1, "y": y1, "w": max(4.0, x2 - x1), "h": max(4.0, y2 - y1), "confidence": c}
+        for (x1, y1, x2, y2, c) in dets
     ]
 
 

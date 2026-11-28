@@ -57,8 +57,8 @@ export const ExportDatasetModal: React.FC<ExportDatasetModalProps> = ({
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-w-md bg-slate-900 border-slate-800 text-slate-100">
         <DialogHeader className="space-y-2">
-          <DialogTitle className="text-lg font-bold text-slate-100 flex items-center gap-2">
-            <Download className="h-5 w-5 text-blue-400" /> Export Labeled Dataset
+          <DialogTitle className="text-lg font-semibold text-slate-100 flex items-center gap-2">
+            <Download className="h-5 w-5 text-brand-400" /> Export Labeled Dataset
           </DialogTitle>
           <DialogDescription className="text-xs text-slate-400">
             Package media assets and annotations into standard computer vision dataset formats.
@@ -73,15 +73,15 @@ export const ExportDatasetModal: React.FC<ExportDatasetModalProps> = ({
                 type="button"
                 onClick={() => setFormat('coco')}
                 data-testid="export-format-coco"
-                className={`p-3 rounded-lg border text-left flex items-start gap-2.5 transition-all ${
+                className={`p-3 rounded-lg border text-left flex items-start gap-2.5 transition-colors ${
                   format === 'coco'
-                    ? 'bg-blue-600/10 border-blue-500/50 text-blue-400 ring-1 ring-blue-500/30'
+                    ? 'bg-brand-600/10 border-brand-500/50 text-brand-400 ring-1 ring-brand-500/30'
                     : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:bg-slate-800/50'
                 }`}
               >
                 <FileJson className="h-5 w-5 mt-0.5" />
                 <div>
-                  <div className="text-xs font-bold text-slate-200">COCO JSON</div>
+                  <div className="text-xs font-semibold text-slate-200">COCO JSON</div>
                   <div className="text-[11px] text-slate-400 mt-0.5">Single JSON schema with bboxes & polygons</div>
                 </div>
               </button>
@@ -90,7 +90,7 @@ export const ExportDatasetModal: React.FC<ExportDatasetModalProps> = ({
                 type="button"
                 onClick={() => setFormat('yolo')}
                 data-testid="export-format-yolo"
-                className={`p-3 rounded-lg border text-left flex items-start gap-2.5 transition-all ${
+                className={`p-3 rounded-lg border text-left flex items-start gap-2.5 transition-colors ${
                   format === 'yolo'
                     ? 'bg-emerald-600/10 border-emerald-500/50 text-emerald-400 ring-1 ring-emerald-500/30'
                     : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:bg-slate-800/50'
@@ -98,7 +98,7 @@ export const ExportDatasetModal: React.FC<ExportDatasetModalProps> = ({
               >
                 <Package className="h-5 w-5 mt-0.5" />
                 <div>
-                  <div className="text-xs font-bold text-slate-200">YOLO Package</div>
+                  <div className="text-xs font-semibold text-slate-200">YOLO Package</div>
                   <div className="text-[11px] text-slate-400 mt-0.5">Zip with train/val txt & data.yaml</div>
                 </div>
               </button>
@@ -120,7 +120,7 @@ export const ExportDatasetModal: React.FC<ExportDatasetModalProps> = ({
               step="0.05"
               value={trainRatio}
               onChange={(e) => setTrainRatio(parseFloat(e.target.value))}
-              className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-blue-500"
+              className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-brand-500"
             />
           </div>
         </div>
@@ -134,7 +134,7 @@ export const ExportDatasetModal: React.FC<ExportDatasetModalProps> = ({
             size="sm"
             onClick={handleExport}
             disabled={isExporting}
-            className="bg-blue-600 hover:bg-blue-500 text-white"
+            className="bg-brand-600 hover:bg-brand-500 text-primary-foreground"
           >
             {isExporting ? 'Packaging...' : 'Download Export'}
           </Button>

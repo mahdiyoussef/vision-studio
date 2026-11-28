@@ -12,7 +12,7 @@ batch: 16
 """
     with pytest.raises(ValueError) as excinfo:
         validate_training_yaml(bad_yaml)
-    assert "Unknown configuration key 'epocsh'" in str(excinfo.value)
+    assert "Unknown training configuration key" in str(excinfo.value)
 
 
 def test_yaml_schema_validation_flags_wrong_types():
@@ -48,6 +48,7 @@ model_variant: yolov8n.pt
         json={
             "name": "run-001",
             "model_variant": "yolov8n.pt",
+            "demo_mode": True,
             "config_yaml": valid_yaml
         }
     )
@@ -90,6 +91,7 @@ batch: 4
         json={
             "name": "long-run",
             "model_variant": "yolov8n.pt",
+            "demo_mode": True,
             "config_yaml": valid_yaml
         }
     )

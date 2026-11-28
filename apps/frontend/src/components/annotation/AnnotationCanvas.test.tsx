@@ -3,14 +3,20 @@ import { describe, it, expect, vi } from 'vitest';
 import { AnnotationCanvas } from './AnnotationCanvas';
 
 // Mock react-konva to render DOM elements in jsdom environment
-vi.mock('react-konva', () => ({
-  Stage: ({ children, 'data-testid': testId }: any) => <div data-testid={testId || 'stage'}>{children}</div>,
+vi.mock('react-konva', async () => {
+  const { forwardRef } = await vi.importActual<typeof import('react')>('react');
+  return {
+  Stage: forwardRef<HTMLDivElement, { children: React.ReactNode; 'data-testid'?: string }>(
+    ({ children, 'data-testid': testId }, ref) => <div ref={ref} data-testid={testId || 'stage'}>{children}</div>,
+  ),
   Layer: ({ children }: any) => <div>{children}</div>,
-  Rect: (props: any) => <div data-testid="konva-rect" {...props} />,
+  Group: ({ children }: any) => <div>{children}</div>,
+  Rect: ({ id, onClick }: any) => <div data-testid="konva-rect" id={id} onClick={onClick} />,
   Circle: (props: any) => <div data-testid="konva-circle" {...props} />,
   Line: (props: any) => <div data-testid="konva-line" {...props} />,
   Image: (props: any) => <div data-testid="konva-image" {...props} />,
-}));
+  };
+});
 
 // Mock useEffect to avoid infinite loops in tests
 vi.mock('react', async () => {

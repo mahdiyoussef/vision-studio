@@ -1,6 +1,10 @@
-import time
+import asyncio
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import NAMESPACE_URL, uuid5
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Header, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, Header, UploadFile, File, Query
+from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -11,40 +15,85 @@ from services.api.models import (
 )
 from services.api.schemas import (
     ApiKeyCreate, ApiKeyResponse, InferenceDetection, InferenceImageResponse,
-    InferenceUsageResponse, AnnotationCreate, AnnotationResponse,
+    InferenceUsageResponse, InferenceLabelRequest, AnnotationResponse,
 )
-from services.api.services.inference_service import run_image_inference, hash_key, generate_api_key
+from services.api.services.inference_service import (
+    run_image_inference, run_sliced_inference, hash_key, generate_api_key, sign_predictions, verify_predictions,
+)
+from services.api.services.ml_execution import MLUnavailable, require_real_run
+from services.api.services.image_ingestion import MAX_IMAGE_BYTES, UploadTooLarge, copy_upload, normalize_image
 
 router = APIRouter(tags=["Inference"])
 
 
 async def _resolve_checkpoint(project_id: str, model_version_id: Optional[str], training_run_id: Optional[str], db: AsyncSession):
-    ckpt = None
+    if model_version_id and training_run_id:
+        raise HTTPException(400, "Choose either a registered model or a training run.")
     if model_version_id:
-        mv = (await db.execute(select(ModelVersion).where(ModelVersion.id == model_version_id))).scalars().first()
-        if not mv:
-            raise HTTPException(status_code=404, detail="Model version not found")
-        run = (await db.execute(select(TrainingRun).where(TrainingRun.id == mv.training_run_id))).scalars().first()
-        ckpt = run.checkpoint_path if run else None
-        return ckpt, mv.project_id, model_version_id, (run.id if run else None)
-    if training_run_id:
-        run = (await db.execute(select(TrainingRun).where(TrainingRun.id == training_run_id))).scalars().first()
-        if not run:
-            raise HTTPException(status_code=404, detail="Training run not found")
-        return run.checkpoint_path, run.project_id, None, run.id
-    # Default: latest Production model for project, else latest completed run
-    mv = (await db.execute(
-        select(ModelVersion).where(ModelVersion.project_id == project_id, ModelVersion.stage == "Production").order_by(ModelVersion.version.desc())
-    )).scalars().first()
-    if mv:
-        run = (await db.execute(select(TrainingRun).where(TrainingRun.id == mv.training_run_id))).scalars().first()
-        return (run.checkpoint_path if run else None), project_id, mv.id, (run.id if run else None)
-    runs = (await db.execute(
-        select(TrainingRun).where(TrainingRun.project_id == project_id, TrainingRun.status == "completed").order_by(TrainingRun.created_at.desc())
-    )).scalars().all()
-    if runs:
-        return runs[0].checkpoint_path, project_id, None, runs[0].id
-    return None, project_id, None, None
+        model = await db.get(ModelVersion, model_version_id)
+        if model is None or model.project_id != project_id:
+            raise HTTPException(status_code=404, detail="Model version not found in this project")
+    elif not training_run_id:
+        model = (await db.execute(
+            select(ModelVersion).where(ModelVersion.project_id == project_id, ModelVersion.stage == "Production")
+            .order_by(ModelVersion.version.desc()).limit(1)
+        )).scalars().first()
+    else:
+        model = None
+
+    if model:
+        run = await db.get(TrainingRun, model.training_run_id)
+    elif training_run_id:
+        run = await db.get(TrainingRun, training_run_id)
+        if run is None or run.project_id != project_id:
+            raise HTTPException(status_code=404, detail="Training run not found in this project")
+    else:
+        run = (await db.execute(
+            select(TrainingRun).where(
+                TrainingRun.project_id == project_id, TrainingRun.status == "completed",
+                TrainingRun.execution_mode == "real",
+            ).order_by(TrainingRun.created_at.desc()).limit(1)
+        )).scalars().first()
+
+    return _verified_checkpoint(run), project_id, model.id if model else None, run.id
+
+
+def _verified_checkpoint(run) -> str:
+    try:
+        return str(require_real_run(run))
+    except MLUnavailable as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+async def predict(image_path, checkpoint, class_map, default_id, *, demo_mode=False):
+    try:
+        return await asyncio.to_thread(
+            run_image_inference, image_path, checkpoint, class_map, default_id, demo_mode=demo_mode,
+        )
+    except MLUnavailable as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+def prepare_inference_image(source, directory):
+    staging = directory / "upload"
+    copy_upload(source, staging, MAX_IMAGE_BYTES)
+    _, _, suffix, _, _ = normalize_image(staging)
+    path = directory / f"image{suffix}"
+    staging.replace(path)
+    return str(path)
+
+
+async def predict_upload(file, checkpoint, classes, default_id, *, demo_mode=False):
+    if file.size is not None and file.size > MAX_IMAGE_BYTES:
+        raise HTTPException(413, "Choose an image no larger than 64 MiB.")
+    with TemporaryDirectory(prefix="visionstudio-inference-") as directory:
+        try:
+            path = await asyncio.to_thread(prepare_inference_image, file.file, Path(directory))
+        except UploadTooLarge as exc:
+            raise HTTPException(413, "Choose an image no larger than 64 MiB.") from exc
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
+            raise HTTPException(422, "Choose a readable JPEG, PNG, WebP, or BMP image.") from exc
+        return await predict(path, checkpoint, classes, default_id, demo_mode=demo_mode)
 
 
 async def _project_class_map(project_id: str, db: AsyncSession):
@@ -62,44 +111,48 @@ async def infer_image(
     model_version_id: Optional[str] = None,
     training_run_id: Optional[str] = None,
     file: UploadFile = File(...),
+    demo_mode: bool = False,
     db: AsyncSession = Depends(get_db),
 ):
-    import tempfile, shutil, os
-    ckpt, pid, mv_id, run_id = await _resolve_checkpoint(project_id, model_version_id, training_run_id, db)
+    ckpt, pid, mv_id, run_id = (None, project_id, None, None) if demo_mode else await _resolve_checkpoint(project_id, model_version_id, training_run_id, db)
     cmap, default_id = await _project_class_map(pid, db)
-    suffix = os.path.splitext(file.filename or "upload.jpg")[1] or ".jpg"
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        shutil.copyfileobj(file.file, tmp)
-        tmp_path = tmp.name
-    try:
-        dets, latency = run_image_inference(tmp_path, ckpt, cmap, default_id)
-    finally:
-        try:
-            os.unlink(tmp_path)
-        except Exception:
-            pass
-    conf_mean = sum(d["confidence"] for d in dets) / len(dets) if dets else 0.0
-    db.add(InferenceLog(project_id=pid, model_version_id=mv_id, training_run_id=run_id, latency_ms=latency, num_detections=len(dets), conf_mean=conf_mean))
-    await db.commit()
-    return InferenceImageResponse(
-        detections=[InferenceDetection(**d) for d in dets],
-        latency_ms=round(latency, 1),
-        model_version_id=mv_id,
-    )
+    dets, latency = await predict_upload(file, ckpt, cmap, default_id, demo_mode=demo_mode)
+    return await _inference_result(db, pid, mv_id, run_id, dets, latency, demo_mode)
 
 
 @router.post("/media/{media_id}/infer", response_model=InferenceImageResponse)
-async def infer_stored_media(media_id: str, model_version_id: Optional[str] = None, training_run_id: Optional[str] = None, db: AsyncSession = Depends(get_db)):
-    media = (await db.execute(select(MediaAsset).where(MediaAsset.id == media_id))).scalars().first()
+async def infer_stored_media(
+    media_id: str, model_version_id: Optional[str] = None, training_run_id: Optional[str] = None,
+    demo_mode: bool = False, db: AsyncSession = Depends(get_db),
+):
+    media = await db.get(MediaAsset, media_id)
     if not media:
         raise HTTPException(status_code=404, detail="Media not found")
-    ckpt, pid, mv_id, run_id = await _resolve_checkpoint(media.project_id, model_version_id, training_run_id, db)
+    if not Path(media.file_path).is_file():
+        raise HTTPException(404, "The saved image file is missing.")
+    if demo_mode:
+        ckpt, pid, mv_id, run_id = None, media.project_id, None, None
+    else:
+        ckpt, pid, mv_id, run_id = await _resolve_checkpoint(media.project_id, model_version_id, training_run_id, db)
     cmap, default_id = await _project_class_map(pid, db)
-    dets, latency = run_image_inference(media.file_path, ckpt, cmap, default_id)
-    conf_mean = sum(d["confidence"] for d in dets) / len(dets) if dets else 0.0
-    db.add(InferenceLog(project_id=pid, model_version_id=mv_id, training_run_id=run_id, latency_ms=latency, num_detections=len(dets), conf_mean=conf_mean))
-    await db.commit()
-    return InferenceImageResponse(detections=[InferenceDetection(**d) for d in dets], latency_ms=round(latency, 1), model_version_id=mv_id)
+    dets, latency = await predict(media.file_path, ckpt, cmap, default_id, demo_mode=demo_mode)
+    return await _inference_result(db, pid, mv_id, run_id, dets, latency, demo_mode, media_id)
+
+
+async def _inference_result(db, project_id, model_id, run_id, detections, latency, demo_mode=False, media_id=None):
+    dets = [InferenceDetection(**d) for d in detections]
+    receipt = None
+    if not demo_mode:
+        conf_mean = sum(d.confidence for d in dets) / len(dets) if dets else 0.0
+        db.add(InferenceLog(project_id=project_id, model_version_id=model_id, training_run_id=run_id,
+                            latency_ms=latency, num_detections=len(dets), conf_mean=conf_mean))
+        await db.commit()
+        if media_id and 0 < len(dets) <= 3000:
+            receipt = sign_predictions(media_id, [d.model_dump() for d in dets])
+    return InferenceImageResponse(
+        detections=dets, latency_ms=round(latency, 1), model_version_id=model_id,
+        execution_mode="demo" if demo_mode else "real", labeling_receipt=receipt,
+    )
 
 
 @router.post("/media/{media_id}/infer/sliced", response_model=InferenceImageResponse)
@@ -107,87 +160,72 @@ async def infer_stored_media_sliced(
     media_id: str,
     model_version_id: Optional[str] = None,
     training_run_id: Optional[str] = None,
-    slice_height: int = 640,
-    slice_width: int = 640,
-    overlap_ratio: float = 0.2,
-    db: AsyncSession = Depends(get_db)
+    slice_height: int = Query(640, ge=128, le=4096),
+    slice_width: int = Query(640, ge=128, le=4096),
+    overlap_ratio: float = Query(0.2, ge=0, le=0.5),
+    db: AsyncSession = Depends(get_db),
 ):
-    """SAHI sliced inference for ultra-high-resolution images and tiny objects."""
-    from services.api.services.sahi_service import generate_slices, map_slice_box_to_global, nms_detections
-
-    media = (await db.execute(select(MediaAsset).where(MediaAsset.id == media_id))).scalars().first()
+    """Run real inference on image crops and merge results in image pixel coordinates."""
+    media = await db.get(MediaAsset, media_id)
     if not media:
         raise HTTPException(status_code=404, detail="Media not found")
-
-    ckpt, pid, mv_id, run_id = await _resolve_checkpoint(media.project_id, model_version_id, training_run_id, db)
-    cmap, default_id = await _project_class_map(pid, db)
-
-    img_w = media.width or 1920
-    img_h = media.height or 1080
-
-    start_t = time.perf_counter()
-    slices = generate_slices(img_w, img_h, slice_width, slice_height, overlap_ratio, overlap_ratio)
-
-    all_dets = []
-    # Infer full image first
-    full_dets, _ = run_image_inference(media.file_path, ckpt, cmap, default_id)
-    all_dets.extend(full_dets)
-
-    # For each slice, map detection boxes to full image coordinates
-    for s in slices:
-        tile_dets, _ = run_image_inference(media.file_path, ckpt, cmap, default_id)
-        for d in tile_dets:
-            mapped_bbox = map_slice_box_to_global(d["bbox"], s, img_w, img_h)
-            all_dets.append({
-                **d,
-                "bbox": mapped_bbox,
-            })
-
-    # Apply NMS across slices to remove overlaps
-    merged = nms_detections(all_dets, iou_threshold=0.5)
-    total_latency = (time.perf_counter() - start_t) * 1000.0
-
-    return InferenceImageResponse(
-        detections=[InferenceDetection(**d) for d in merged],
-        latency_ms=round(total_latency, 1),
-        model_version_id=mv_id,
+    if not Path(media.file_path).is_file():
+        raise HTTPException(404, "The saved image file is missing.")
+    checkpoint, project_id, model_id, run_id = await _resolve_checkpoint(
+        media.project_id, model_version_id, training_run_id, db,
     )
-
+    classes, default_id = await _project_class_map(project_id, db)
+    try:
+        detections, latency = await asyncio.to_thread(
+            run_sliced_inference, media.file_path, checkpoint, classes, default_id,
+            slice_width, slice_height, overlap_ratio,
+        )
+    except MLUnavailable as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    return await _inference_result(db, project_id, model_id, run_id, detections, latency)
 
 
 @router.post("/media/{media_id}/annotations/from-inference", response_model=List[AnnotationResponse])
-async def send_inference_to_labeling(media_id: str, body: dict, db: AsyncSession = Depends(get_db)):
-    """Bulk-create pre-labels from a detection set. Body: {detections: [...], confidence: float}."""
-    media = (await db.execute(select(MediaAsset).where(MediaAsset.id == media_id))).scalars().first()
+async def send_inference_to_labeling(media_id: str, body: InferenceLabelRequest, db: AsyncSession = Depends(get_db)):
+    """Save predictions issued by real inference for this specific image."""
+    from sqlalchemy.exc import IntegrityError
+
+    media = await db.get(MediaAsset, media_id)
     if not media:
         raise HTTPException(status_code=404, detail="Media not found")
-    threshold = float(body.get("confidence", 0.5))
-    detections = body.get("detections", [])
-    # Validate class ids belong to this project
-    proj = (await db.execute(select(Project).where(Project.id == media.project_id).options(selectinload(Project.classes)))).scalars().first()
-    valid_ids = {c.id for c in (proj.classes if proj else [])}
+    detections = [d.model_dump() for d in body.detections]
+    if not verify_predictions(media_id, detections, body.receipt):
+        raise HTTPException(status_code=409, detail="Run real inference on this image again before sending predictions to labeling.")
+    class_map, _ = await _project_class_map(media.project_id, db)
+    candidates = {}
+    for index, detection in enumerate(body.detections):
+        if detection.confidence < body.confidence or detection.class_id not in class_map:
+            continue
+        annotation_id = str(uuid5(NAMESPACE_URL, f"visionstudio:{body.receipt}:{index}"))
+        candidates[annotation_id] = detection
+    existing_rows = (await db.scalars(select(Annotation).where(Annotation.id.in_(candidates)))).all() if candidates else []
+    existing_by_id = {row.id: row for row in existing_rows}
     created = []
-    for d in detections:
-        if float(d.get("confidence", 0)) < threshold:
+    for annotation_id, detection in candidates.items():
+        existing = existing_by_id.get(annotation_id)
+        if existing:
+            created.append(existing)
             continue
-        if d.get("class_id") not in valid_ids:
-            continue
-        bbox = d.get("bbox", {})
-        ann = Annotation(
-            media_id=media_id,
-            project_class_id=d.get("class_id"),
-            annotation_type="box",
-            coordinates=dict(bbox),
-            bbox=dict(bbox),
-            area=float(bbox.get("w", 0) * bbox.get("h", 0)),
-            is_model_generated=True,
+        bbox = detection.bbox
+        annotation = Annotation(
+            id=annotation_id, media_id=media_id, project_class_id=detection.class_id,
+            annotation_type="box", coordinates=bbox, bbox=bbox,
+            area=bbox["w"] * bbox["h"], is_model_generated=True,
         )
-        db.add(ann)
-        created.append(ann)
-    media.annotation_status = "completed" if created else media.annotation_status
-    await db.commit()
-    for c in created:
-        await db.refresh(c)
+        db.add(annotation)
+        created.append(annotation)
+    if len(existing_rows) < len(candidates):
+        media.annotation_status = "in_progress"
+    try:
+        await db.commit()
+    except IntegrityError as error:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Another request changed these labels. Reload the image and retry.") from error
     return created
 
 
@@ -225,28 +263,14 @@ async def public_predict(model_version_id: str, file: UploadFile = File(...), db
     if not mv:
         raise HTTPException(status_code=404, detail="Model not found")
     run = (await db.execute(select(TrainingRun).where(TrainingRun.id == mv.training_run_id))).scalars().first()
+    ckpt = _verified_checkpoint(run)
     cmap, default_id = await _project_class_map(mv.project_id, db)
-    import tempfile, shutil, os
-    suffix = os.path.splitext(file.filename or "upload.jpg")[1] or ".jpg"
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        shutil.copyfileobj(file.file, tmp)
-        tmp_path = tmp.name
-    try:
-        dets, latency = run_image_inference(tmp_path, run.checkpoint_path if run else None, cmap, default_id)
-    finally:
-        try:
-            os.unlink(tmp_path)
-        except Exception:
-            pass
-    conf_mean = sum(d["confidence"] for d in dets) / len(dets) if dets else 0.0
-    db.add(InferenceLog(project_id=mv.project_id, model_version_id=mv.id, training_run_id=mv.training_run_id, latency_ms=latency, num_detections=len(dets), conf_mean=conf_mean))
-    await db.commit()
-    return InferenceImageResponse(detections=[InferenceDetection(**d) for d in dets], latency_ms=round(latency, 1), model_version_id=mv.id)
+    dets, latency = await predict_upload(file, ckpt, cmap, default_id)
+    return await _inference_result(db, mv.project_id, mv.id, run.id, dets, latency)
 
 
 @router.get("/models/{model_version_id}/usage", response_model=InferenceUsageResponse)
 async def model_usage(model_version_id: str, db: AsyncSession = Depends(get_db)):
-    from sqlalchemy import func
     logs = (await db.execute(select(InferenceLog).where(InferenceLog.model_version_id == model_version_id).order_by(InferenceLog.created_at.desc()).limit(500))).scalars().all()
     total = len(logs)
     lat_sorted = sorted(l.latency_ms for l in logs)

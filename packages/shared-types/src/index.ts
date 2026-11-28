@@ -52,11 +52,13 @@ export interface ProjectUpdate {
   force?: boolean;
 }
 
+export type AnnotationShape = 'box' | 'polygon' | 'point' | 'line' | 'polyline' | 'circle';
+
 export interface Annotation {
   id: string;
   media_id: string;
   project_class_id: string;
-  annotation_type: 'box' | 'polygon';
+  annotation_type: AnnotationShape;
   coordinates: any; // {"x": number, "y": number, "w": number, "h": number} or {"points": [[x,y], ...]}
   bbox: { x: number; y: number; w: number; h: number };
   area: number;
@@ -74,6 +76,7 @@ export interface MediaAsset {
   mime_type: string;
   width?: number;
   height?: number;
+  capture_group?: string | null;
   annotation_status: 'unannotated' | 'in_progress' | 'completed';
   annotations_count?: number;
   created_at: string;
@@ -118,6 +121,8 @@ export interface TrainingRun {
   model_variant: string;
   status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
   config_yaml: string;
+  attempt?: number;
+  execution_mode: 'real' | 'demo' | 'unknown';
   metrics_history: any[];
   checkpoint_path?: string;
   error_message?: string;

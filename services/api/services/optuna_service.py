@@ -113,3 +113,4 @@ def math_log10(x: float) -> float:
 
 # Singleton instance
 hp_service = LocalHyperparameterSearchService()
+

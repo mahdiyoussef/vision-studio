@@ -1,120 +1,108 @@
-"""Batch Augmentation Preview Gallery Service.
+"""Seeded before and after previews using stored images and label geometry."""
 
-Applies an Albumentations recipe across multiple media assets simultaneously to:
-- Render multi-image before/after preview gallery
-- Compute label survival rates (how many boxes survived without being cropped out or degenerated)
-- Provide quality confidence metrics before launching a training run
-"""
-from typing import Dict, Any, List
+import asyncio
+import hashlib
+from collections import Counter
+
 import numpy as np
-from PIL import Image
-from sqlalchemy.ext.asyncio import AsyncSession
+from PIL import Image, ImageDraw, ImageOps
+from services.api.models import AugmentationRecipe, MediaAsset, ProjectClass
+from services.api.services.augmentation_service import (
+    build_albumentations_pipeline,
+    image_to_base64,
+)
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from services.api.models import AugmentationRecipe, MediaAsset, Annotation
-from services.api.services.augmentation_service import apply_augmentation_to_image, image_to_base64
+
+def _label_sources(annotations, dimensions, scaled_dimensions):
+    width, height = dimensions
+    preview_width, preview_height = scaled_dimensions
+    scales = (preview_width / width, preview_height / height)
+    boxes, ids, masks, polygon_ids = [], [], [], []
+    for index, row in enumerate(annotations):
+        if row.annotation_type == "polygon":
+            try:
+                points = [tuple(point) if not isinstance(point, dict) else (point["x"], point["y"])
+                          for point in row.coordinates.get("points", [])]
+                if len(points) < 3:
+                    continue
+                mask = Image.new("L", scaled_dimensions)
+                ImageDraw.Draw(mask).polygon([(x * scales[0], y * scales[1]) for x, y in points], fill=1)
+                if mask.getbbox():
+                    masks.append(np.array(mask))
+                    polygon_ids.append(index)
+            except (TypeError, ValueError, KeyError, OverflowError):
+                continue
+        else:
+            x, y, w, h = (row.bbox.get(key, 0.0) for key in ("x", "y", "w", "h"))
+            corners = (
+                max(0.0, x) * scales[0], max(0.0, y) * scales[1],
+                min(width, x + w) * scales[0], min(height, y + h) * scales[1],
+            )
+            if corners[2] > corners[0] and corners[3] > corners[1]:
+                boxes.append(corners)
+                ids.append(index)
+    return boxes, ids, masks, polygon_ids
+
+
+def _preview_image(media, spec, seed):
+    with Image.open(media.file_path) as image:
+        source = ImageOps.exif_transpose(image).convert("RGB")
+    dimensions = source.size
+    source.thumbnail((1024, 1024))
+    boxes, label_ids, masks, polygon_ids = _label_sources(media.annotations, dimensions, source.size)
+    local_seed = int.from_bytes(hashlib.sha256(f"{seed}:{media.id}".encode()).digest()[:4], "big")
+    pipeline = build_albumentations_pipeline(spec, seed=local_seed, strict=True)
+    data = {"image": np.array(source), "bboxes": boxes, "category_ids": label_ids}
+    if masks:
+        data["masks"] = masks
+    result = pipeline(**data)
+    retained = {int(index) for index in result["category_ids"]}
+    retained.update(
+        index for index, mask in zip(polygon_ids, result.get("masks", []), strict=True) if np.any(mask)
+    )
+    return image_to_base64(source), image_to_base64(Image.fromarray(result["image"])), retained
 
 
 async def run_batch_augmentation_preview(
-    recipe_id: str,
-    db: AsyncSession,
-    sample_limit: int = 8,
-) -> Dict[str, Any]:
-    """Generates batch previews and label retention stats for a recipe."""
-    rec_q = select(AugmentationRecipe).where(AugmentationRecipe.id == recipe_id)
-    rec_res = await db.execute(rec_q)
-    recipe = rec_res.scalar_one_or_none()
+    recipe_id: str, db: AsyncSession, sample_limit: int = 8, seed: int = 0,
+):
+    recipe = await db.get(AugmentationRecipe, recipe_id)
     if not recipe:
         raise ValueError(f"Augmentation recipe not found: {recipe_id}")
+    media = (await db.scalars(
+        select(MediaAsset).where(MediaAsset.project_id == recipe.project_id)
+        .order_by(MediaAsset.created_at, MediaAsset.id).limit(sample_limit),
+    )).all()
+    names = dict((await db.execute(
+        select(ProjectClass.id, ProjectClass.name).where(ProjectClass.project_id == recipe.project_id),
+    )).all())
 
-    # Fetch sample media assets
-    media_q = select(MediaAsset).where(MediaAsset.project_id == recipe.project_id).limit(sample_limit)
-    media_res = await db.execute(media_q)
-    media_list = media_res.scalars().all()
-
-    samples: List[Dict[str, Any]] = []
-    total_orig_boxes = 0
-    total_surviving_boxes = 0
-
-    pipeline_spec = recipe.pipeline_spec or []
-
-    for m in media_list:
-        # Load annotations for this media
-        ann_q = select(Annotation).where(Annotation.media_id == m.id)
-        ann_res = await db.execute(ann_q)
-        anns = ann_res.scalars().all()
-
-        w = m.width or 400
-        h = m.height or 300
-
-        # Build Pascal VOC bboxes [xmin, ymin, xmax, ymax]
-        pascal_boxes = []
-        for a in anns:
-            bbox = a.bbox or {}
-            bx = bbox.get("x", 0.0)
-            by = bbox.get("y", 0.0)
-            bw = bbox.get("w", 0.0)
-            bh = bbox.get("h", 0.0)
-
-            # Convert normalized to absolute if needed
-            if max(bx + bw, by + bh) <= 1.05:
-                xmin = bx * w
-                ymin = by * h
-                xmax = (bx + bw) * w
-                ymax = (by + bh) * h
-            else:
-                xmin, ymin, xmax, ymax = bx, by, bx + bw, by + bh
-
-            # Valid clamp
-            xmin = max(0.0, min(float(w - 1), xmin))
-            ymin = max(0.0, min(float(h - 1), ymin))
-            xmax = max(xmin + 1.0, min(float(w), xmax))
-            ymax = max(ymin + 1.0, min(float(h), ymax))
-            pascal_boxes.append((xmin, ymin, xmax, ymax))
-
-        category_ids = [0] * len(pascal_boxes)
-
-        # Synthesize image array if disk file not loaded
-        img_np = np.zeros((h, w, 3), dtype=np.uint8)
-        img_np[:, :] = [30, 41, 59]
-
+    samples = []
+    totals = Counter()
+    survivors = Counter()
+    for image in media:
+        sample = {"media_id": image.id, "filename": image.filename, "original_boxes": len(image.annotations)}
         try:
-            _, transformed_boxes = apply_augmentation_to_image(
-                img_np,
-                pascal_boxes,
-                category_ids,
-                pipeline_spec
-            )
-            surviving = len(transformed_boxes)
-        except Exception:
-            surviving = len(pascal_boxes)
-
-        orig_count = len(pascal_boxes)
-        rate = 1.0 if orig_count == 0 else round(surviving / orig_count, 2)
-
-        total_orig_boxes += orig_count
-        total_surviving_boxes += surviving
-
-        # Simple base64 placeholder for before/after preview
-        sample_img = Image.fromarray(img_np)
-        b64_url = image_to_base64(sample_img)
-
+            before, after, kept = await asyncio.to_thread(_preview_image, image, recipe.pipeline_spec, seed)
+        except (OSError, ValueError, TypeError, RuntimeError) as error:
+            samples.append({**sample, "error": "Image file is unavailable." if isinstance(error, OSError) else str(error)})
+            continue
+        totals.update(row.project_class_id for row in image.annotations)
+        survivors.update(image.annotations[index].project_class_id for index in kept)
         samples.append({
-            "media_id": m.id,
-            "filename": m.filename,
-            "before_url": b64_url,
-            "after_url": b64_url,
-            "original_boxes": orig_count,
-            "surviving_boxes": surviving,
-            "survival_rate": rate,
+            **sample, "before_url": before, "after_url": after, "surviving_boxes": len(kept),
+            "survival_rate": len(kept) / len(image.annotations) if image.annotations else None,
         })
 
-    overall_rate = 1.0 if total_orig_boxes == 0 else round(total_surviving_boxes / total_orig_boxes, 2)
-
     return {
-        "recipe_id": recipe_id,
-        "total_samples": len(samples),
-        "overall_survival_rate": overall_rate,
+        "recipe_id": recipe_id, "seed": seed, "total_samples": len(samples),
+        "overall_survival_rate": survivors.total() / totals.total() if totals else None,
         "samples": samples,
+        "per_class": [
+            {"class_id": class_id, "name": names.get(class_id, "Unknown"),
+             "original": count, "surviving": survivors[class_id]}
+            for class_id, count in sorted(totals.items())
+        ],
     }
-

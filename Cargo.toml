@@ -1,0 +1,3 @@
+[workspace]
+members = ["apps/native", "crates/studio-engine"]
+resolver = "2"

@@ -3,7 +3,6 @@ import { TaskType, ProjectClassCreate, ProjectCreate } from '@vision-studio/shar
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Card } from '@/components/ui/card';
 import { Box, Layers, Image as ImageIcon, Crosshair, BoxSelect, Plus, Trash2, ArrowLeft, ArrowRight, Check } from 'lucide-react';
 
 interface CreateProjectWizardProps {
@@ -17,7 +16,7 @@ const TASK_TYPES: { type: TaskType; label: string; description: string; icon: Re
     type: 'detection',
     label: 'Object Detection',
     description: 'Bounding boxes tagging object location and class.',
-    icon: <Box className="h-6 w-6 text-blue-400" />,
+    icon: <Box className="h-6 w-6 text-brand-400" />,
   },
   {
     type: 'segmentation',
@@ -41,7 +40,7 @@ const TASK_TYPES: { type: TaskType; label: string; description: string; icon: Re
     type: 'obb',
     label: 'Oriented Bounding Box',
     description: 'Rotated bounding boxes for aerial or text detection.',
-    icon: <BoxSelect className="h-6 w-6 text-cyan-400" />,
+    icon: <BoxSelect className="h-6 w-6 text-brand-400" />,
   },
 ];
 
@@ -149,14 +148,14 @@ export const CreateProjectWizard: React.FC<CreateProjectWizardProps> = ({
     <Dialog open={isOpen} onOpenChange={(open) => !open && handleClose()}>
       <DialogContent className="max-w-xl bg-slate-900 border-slate-800 text-slate-100">
         <DialogHeader>
-          <DialogTitle className="text-xl font-bold text-slate-50">Create New CV Project</DialogTitle>
+          <DialogTitle className="text-xl font-semibold text-slate-50">Create New CV Project</DialogTitle>
           <DialogDescription className="text-sm text-slate-400">
             Step {step} of 3: {step === 1 ? 'Project Details' : step === 2 ? 'Select Task Type' : 'Define Class Schema'}
           </DialogDescription>
         </DialogHeader>
 
         {errorMsg && (
-          <div data-testid="wizard-error" className="bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs px-3 py-2 rounded-md">
+          <div data-testid="wizard-error" role="alert" className="bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs px-3 py-2 rounded-md">
             {errorMsg}
           </div>
         )}
@@ -164,8 +163,9 @@ export const CreateProjectWizard: React.FC<CreateProjectWizardProps> = ({
         {step === 1 && (
           <div className="space-y-4 py-2">
             <div className="space-y-2">
-              <label className="text-xs font-semibold text-slate-300">Project Name *</label>
+              <label htmlFor="project-name" className="text-xs font-semibold text-slate-300">Project Name *</label>
               <Input
+                id="project-name"
                 data-testid="input-project-name"
                 placeholder="e.g. Autonomous Traffic Detection"
                 value={name}
@@ -175,8 +175,9 @@ export const CreateProjectWizard: React.FC<CreateProjectWizardProps> = ({
             </div>
 
             <div className="space-y-2">
-              <label className="text-xs font-semibold text-slate-300">Description (Optional)</label>
+              <label htmlFor="project-description" className="text-xs font-semibold text-slate-300">Description (Optional)</label>
               <Input
+                id="project-description"
                 data-testid="input-project-description"
                 placeholder="e.g. Highway urban driving camera dataset"
                 value={description}
@@ -192,28 +193,31 @@ export const CreateProjectWizard: React.FC<CreateProjectWizardProps> = ({
             {TASK_TYPES.map((t) => {
               const isSelected = selectedTaskType === t.type;
               return (
-                <Card
+                <button
+                  type="button"
                   key={t.type}
                   data-testid={`task-type-card-${t.type}`}
+                  aria-pressed={isSelected}
+                  autoFocus={t.type === (selectedTaskType ?? 'detection')}
                   onClick={() => {
                     setSelectedTaskType(t.type);
                     setErrorMsg(null);
                   }}
-                  className={`p-4 cursor-pointer transition-all border flex items-start gap-4 ${
+                  className={`flex items-start gap-4 rounded-xl border p-4 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400 ${
                     isSelected
-                      ? 'bg-blue-600/15 border-blue-500 shadow-sm shadow-blue-500/20'
+                      ? 'bg-brand-600/15 border-brand-500'
                       : 'bg-slate-800/40 border-slate-800 hover:border-slate-700'
                   }`}
                 >
-                  <div className="p-2 rounded-lg bg-slate-800">{t.icon}</div>
-                  <div className="flex-1">
-                    <div className="flex justify-between items-center">
-                      <h4 className="font-semibold text-sm text-slate-100">{t.label}</h4>
-                      {isSelected && <Check className="h-4 w-4 text-blue-400" />}
-                    </div>
-                    <p className="text-xs text-slate-400 mt-1">{t.description}</p>
-                  </div>
-                </Card>
+                  <span className="rounded-lg bg-slate-800 p-2" aria-hidden="true">{t.icon}</span>
+                  <span className="flex-1">
+                    <span className="flex justify-between items-center">
+                      <span className="font-semibold text-sm text-slate-100">{t.label}</span>
+                      {isSelected && <Check className="h-4 w-4 text-brand-400" />}
+                    </span>
+                    <span className="mt-1 block text-xs text-slate-400">{t.description}</span>
+                  </span>
+                </button>
               );
             })}
           </div>
@@ -223,13 +227,15 @@ export const CreateProjectWizard: React.FC<CreateProjectWizardProps> = ({
           <div className="space-y-4 py-2">
             <div className="flex gap-2">
               <Input
+                aria-label="New class name"
+                autoFocus
                 placeholder="Add class name (e.g. car, pedestrian)"
                 value={newClassName}
                 onChange={(e) => setNewClassName(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleAddClass()}
                 className="bg-slate-800/60 border-slate-700 text-slate-100 flex-1"
               />
-              <Button onClick={handleAddClass} size="sm" className="bg-blue-600 hover:bg-blue-500">
+              <Button onClick={handleAddClass} size="sm" className="bg-brand-600 hover:bg-brand-500">
                 <Plus className="h-4 w-4 mr-1" /> Add Class
               </Button>
             </div>
@@ -240,6 +246,7 @@ export const CreateProjectWizard: React.FC<CreateProjectWizardProps> = ({
                   <div className="flex items-center gap-3">
                     <input
                       type="color"
+                      aria-label={`Color for ${cls.name}`}
                       value={cls.color}
                       onChange={(e) => {
                         const updated = [...classes];
@@ -253,6 +260,7 @@ export const CreateProjectWizard: React.FC<CreateProjectWizardProps> = ({
                   <Button
                     variant="ghost"
                     size="sm"
+                    aria-label={`Remove class ${cls.name}`}
                     onClick={() => handleRemoveClass(idx)}
                     className="text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 h-7 w-7 p-0"
                   >
@@ -291,7 +299,7 @@ export const CreateProjectWizard: React.FC<CreateProjectWizardProps> = ({
                 data-testid="btn-next-step"
                 size="sm"
                 onClick={step === 1 ? handleNextFromStep1 : handleNextFromStep2}
-                className="bg-blue-600 hover:bg-blue-500 text-white"
+                className="bg-brand-600 hover:bg-brand-500 text-primary-foreground"
               >
                 Next <ArrowRight className="h-4 w-4 ml-1" />
               </Button>
@@ -301,7 +309,7 @@ export const CreateProjectWizard: React.FC<CreateProjectWizardProps> = ({
                 size="sm"
                 onClick={handleSubmitFinal}
                 disabled={isSubmitting}
-                className="bg-emerald-600 hover:bg-emerald-500 text-white"
+                className="bg-emerald-600 hover:bg-emerald-500 text-primary-foreground"
               >
                 {isSubmitting ? 'Creating...' : 'Create Project'}
               </Button>

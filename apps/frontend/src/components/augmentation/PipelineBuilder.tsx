@@ -49,20 +49,21 @@ export const PipelineBuilder: React.FC<PipelineBuilderProps> = ({ pipeline, onPi
         <div
           key={idx}
           data-testid={`pipeline-step-${idx}`}
-          className="p-3.5 bg-slate-900 border border-slate-800 rounded-lg space-y-3"
+          className="rounded-lg border border-slate-800 p-3 space-y-3"
         >
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="w-5 h-5 rounded-full bg-blue-600/20 text-blue-400 font-mono text-[11px] flex items-center justify-center font-bold border border-blue-500/30">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <span className="grid size-5 shrink-0 place-items-center rounded border border-slate-700 font-mono text-[11px] text-slate-400">
                 {idx + 1}
               </span>
-              <span className="text-xs font-bold text-slate-100">{step.name}</span>
+              <span title={step.name} className="text-xs font-medium text-slate-100 [overflow-wrap:anywhere]">{step.name}</span>
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1">
               <Button
                 variant="ghost"
                 size="sm"
+                aria-label={`Move step ${idx + 1} up`}
                 onClick={() => handleMove(idx, 'up')}
                 disabled={idx === 0}
                 className="h-7 w-7 p-0 text-slate-400 hover:text-slate-200"
@@ -72,6 +73,7 @@ export const PipelineBuilder: React.FC<PipelineBuilderProps> = ({ pipeline, onPi
               <Button
                 variant="ghost"
                 size="sm"
+                aria-label={`Move step ${idx + 1} down`}
                 onClick={() => handleMove(idx, 'down')}
                 disabled={idx === pipeline.length - 1}
                 className="h-7 w-7 p-0 text-slate-400 hover:text-slate-200"
@@ -81,6 +83,7 @@ export const PipelineBuilder: React.FC<PipelineBuilderProps> = ({ pipeline, onPi
               <Button
                 variant="ghost"
                 size="sm"
+                aria-label={`Remove step ${idx + 1}`}
                 data-testid={`btn-remove-step-${idx}`}
                 onClick={() => handleRemove(idx)}
                 className="h-7 w-7 p-0 text-slate-500 hover:text-rose-400"
@@ -96,12 +99,13 @@ export const PipelineBuilder: React.FC<PipelineBuilderProps> = ({ pipeline, onPi
               <label className="text-[11px] text-slate-400">Probability (p): {step.params.p ?? 0.5}</label>
               <input
                 type="range"
+                aria-label={`Step ${idx + 1} probability`}
                 min="0.1"
                 max="1.0"
                 step="0.1"
                 value={step.params.p ?? 0.5}
                 onChange={(e) => handleParamChange(idx, 'p', parseFloat(e.target.value))}
-                className="w-full h-1 bg-slate-800 rounded appearance-none accent-blue-500"
+                className="w-full h-1 bg-slate-800 rounded appearance-none accent-brand-500"
               />
             </div>
 
@@ -110,12 +114,13 @@ export const PipelineBuilder: React.FC<PipelineBuilderProps> = ({ pipeline, onPi
                 <label className="text-[11px] text-slate-400">Brightness: {step.params.brightness_limit}</label>
                 <input
                   type="range"
+                  aria-label={`Step ${idx + 1} brightness`}
                   min="0.05"
                   max="0.5"
                   step="0.05"
                   value={step.params.brightness_limit}
                   onChange={(e) => handleParamChange(idx, 'brightness_limit', parseFloat(e.target.value))}
-                  className="w-full h-1 bg-slate-800 rounded appearance-none accent-blue-500"
+                  className="w-full h-1 bg-slate-800 rounded appearance-none accent-brand-500"
                 />
               </div>
             )}

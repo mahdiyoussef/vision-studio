@@ -8,11 +8,21 @@ Scans project annotations to detect defects:
 - INVALID_POLYGON: Polygons with < 3 points or self-intersections
 - EMPTY_COORDINATES: Negative dimensions or missing coords
 """
+import asyncio
+import hashlib
+import json
+import math
+from collections import defaultdict
 from typing import List, Dict, Any, Tuple
+from PIL import Image, ImageOps
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, delete
 
 from services.api.models import Annotation, MediaAsset, LintFlagRecord
+from services.api.services.annotation_state import OBJECT_SHAPES
+from services.api.services.export_service import is_polygon_self_intersecting
+
+RULE_VERSION = 2
 
 
 def compute_box_iou(b1: Dict[str, float], b2: Dict[str, float]) -> float:
@@ -41,7 +51,7 @@ def compute_box_iou(b1: Dict[str, float], b2: Dict[str, float]) -> float:
     return inter_area / union_area
 
 
-def lint_single_annotation(ann: Annotation) -> List[Tuple[str, str, str]]:
+def lint_single_annotation(ann: Annotation, media: MediaAsset | None = None) -> List[Tuple[str, str, str]]:
     """Returns list of (rule, severity, message) tuples for an annotation."""
     flags: List[Tuple[str, str, str]] = []
     bbox = ann.bbox or {}
@@ -49,14 +59,20 @@ def lint_single_annotation(ann: Annotation) -> List[Tuple[str, str, str]]:
     h = bbox.get("h", 0.0)
     x = bbox.get("x", 0.0)
     y = bbox.get("y", 0.0)
+    area_shape = ann.annotation_type in OBJECT_SHAPES
 
     # 1. EMPTY / DEGENERATE COORDINATES
-    if w <= 0 or h <= 0:
+    if not all(math.isfinite(value) for value in (x, y, w, h)) or w < 0 or h < 0 or (area_shape and (w == 0 or h == 0)):
         flags.append((
             "EMPTY_COORDINATES",
             "error",
             f"Annotation has non-positive width ({w}) or height ({h})."
         ))
+        return flags
+
+    if x < 0 or y < 0 or (media and media.width and media.height and (x + w > media.width or y + h > media.height)):
+        flags.append(("OUT_OF_BOUNDS", "error", "Some of the annotation lies outside the image."))
+    if not area_shape:
         return flags
 
     # 2. TINY BOX
@@ -98,97 +114,104 @@ def lint_single_annotation(ann: Annotation) -> List[Tuple[str, str, str]]:
 
     # 5. INVALID POLYGON
     if ann.annotation_type == "polygon":
-        points = (ann.coordinates or {}).get("points", [])
-        if len(points) < 3:
-            flags.append((
-                "INVALID_POLYGON",
-                "error",
-                f"Polygon has {len(points)} points; minimum 3 points required."
-            ))
+        try:
+            points = [tuple(point) if not isinstance(point, dict) else (point["x"], point["y"])
+                      for point in (ann.coordinates or {}).get("points", [])]
+            invalid = (len(points) < 3 or len(set(points)) != len(points) or
+                       any(len(point) != 2 or not all(math.isfinite(value) for value in point) for point in points) or
+                       is_polygon_self_intersecting(points))
+        except (TypeError, KeyError, ValueError):
+            invalid = True
+        if invalid:
+            flags.append(("INVALID_POLYGON", "error", "Polygon vertices are invalid or cross one another."))
 
     return flags
 
 
-async def run_project_linter(project_id: str, db: AsyncSession) -> Dict[str, Any]:
-    """Execute complete lint rules across all media assets and annotations in project."""
-    # 1. Fetch all media assets for project
-    media_query = select(MediaAsset).where(MediaAsset.project_id == project_id)
-    media_res = await db.execute(media_query)
-    media_list = media_res.scalars().all()
-    media_map = {m.id: m for m in media_list}
-
-    if not media_list:
-        return {
-            "project_id": project_id,
-            "total_annotations_scanned": 0,
-            "total_flags": 0,
-            "flags": [],
-        }
-
-    # 2. Fetch all annotations
-    media_ids = list(media_map.keys())
-    ann_query = select(Annotation).where(Annotation.media_id.in_(media_ids))
-    ann_res = await db.execute(ann_query)
-    annotations = ann_res.scalars().all()
-
-    # Clear previous un-dismissed lint flags for this project
-    await db.execute(
-        delete(LintFlagRecord).where(
-            LintFlagRecord.project_id == project_id,
-            LintFlagRecord.dismissed.is_(False)
+def _near_duplicates(media_list: list[MediaAsset]) -> list[dict]:
+    candidates = defaultdict(list)
+    pairs = []
+    for current in media_list:
+        try:
+            with Image.open(current.file_path) as source:
+                image = ImageOps.exif_transpose(source)
+                luminance = list(image.convert("L").resize((9, 8)).getdata())
+                color = image.convert("RGB").resize((1, 1)).getpixel((0, 0))
+        except (OSError, ValueError, Image.DecompressionBombError):
+            continue
+        signature = sum(
+            int(luminance[y * 9 + x] > luminance[y * 9 + x + 1]) << (y * 8 + x)
+            for y in range(8) for x in range(8)
         )
-    )
+        keys = [(chunk, (signature >> (13 * chunk)) & 8191) for chunk in range(5)]
+        related = {row[0].id: row for key in keys for row in candidates[key]}
+        for other, first_signature, first_color in related.values():
+            distance = (signature ^ first_signature).bit_count()
+            if distance <= 4 and max(abs(left - right) for left, right in zip(color, first_color, strict=True)) <= 24:
+                pairs.append({
+                    "first_media_id": other.id, "first_filename": other.filename,
+                    "second_media_id": current.id, "second_filename": current.filename, "distance": distance,
+                })
+                if len(pairs) == 200:
+                    return pairs
+        for key in keys:
+            candidates[key].append((current, signature, color))
+    return pairs
 
-    created_flags: List[LintFlagRecord] = []
 
-    # Group annotations by media_id for duplicate check
-    media_annotations: Dict[str, List[Annotation]] = {}
-    for a in annotations:
-        media_annotations.setdefault(a.media_id, []).append(a)
+def _geometry_signature(rule, annotations):
+    data = [(ann.id, ann.project_class_id, ann.annotation_type, ann.bbox, ann.coordinates) for ann in annotations]
+    return hashlib.sha256(json.dumps([RULE_VERSION, rule, data], sort_keys=True).encode()).hexdigest()
 
-    for mid, anns in media_annotations.items():
-        # Single annotation checks
-        for a in anns:
-            single_flags = lint_single_annotation(a)
-            for rule, severity, msg in single_flags:
-                flag = LintFlagRecord(
-                    project_id=project_id,
-                    media_id=mid,
-                    annotation_id=a.id,
-                    rule=rule,
-                    severity=severity,
-                    message=msg,
-                    dismissed=False,
-                )
-                db.add(flag)
-                created_flags.append(flag)
 
-        # Pairwise duplicate check (same class, IoU > 0.90)
-        n = len(anns)
-        for i in range(n):
-            for j in range(i + 1, n):
-                a1, a2 = anns[i], anns[j]
-                if a1.project_class_id == a2.project_class_id:
-                    iou = compute_box_iou(a1.bbox or {}, a2.bbox or {})
-                    if iou >= 0.90:
-                        flag1 = LintFlagRecord(
-                            project_id=project_id,
-                            media_id=mid,
-                            annotation_id=a1.id,
-                            rule="DUPLICATE_BOX",
-                            severity="error",
-                            message=f"Duplicate annotation with IoU={iou:.2f} (matches annotation {a2.id[:8]}).",
-                            dismissed=False,
-                        )
-                        db.add(flag1)
-                        created_flags.append(flag1)
+async def run_project_linter(project_id: str, db: AsyncSession) -> Dict[str, Any]:
+    media_list = (await db.scalars(
+        select(MediaAsset).where(MediaAsset.project_id == project_id).order_by(MediaAsset.id),
+    )).all()
+    similar = await asyncio.to_thread(_near_duplicates, media_list)
+    dismissed = set(await db.scalars(
+        select(LintFlagRecord.issue_signature).where(
+            LintFlagRecord.project_id == project_id, LintFlagRecord.dismissed.is_(True),
+            LintFlagRecord.rule_version == RULE_VERSION,
+        ),
+    ))
+    await db.execute(delete(LintFlagRecord).where(
+        LintFlagRecord.project_id == project_id, LintFlagRecord.dismissed.is_(False),
+    ))
 
+    flags = []
+    dismissed_count = 0
+
+    def record(ann: Annotation, rule: str, severity: str, message: str, matching: Annotation | None = None):
+        nonlocal dismissed_count
+        signature = _geometry_signature(rule, (ann, matching) if matching else (ann,))
+        if signature in dismissed:
+            dismissed_count += 1
+            return
+        flag = LintFlagRecord(
+            project_id=project_id, media_id=ann.media_id, annotation_id=ann.id, rule=rule,
+            severity=severity, message=message, rule_version=RULE_VERSION, issue_signature=signature,
+        )
+        db.add(flag)
+        flags.append(flag)
+
+    for media in media_list:
+        annotations = sorted(media.annotations, key=lambda ann: ann.id)
+        for i, ann in enumerate(annotations):
+            for rule, severity, message in lint_single_annotation(ann, media):
+                record(ann, rule, severity, message)
+            if ann.annotation_type not in OBJECT_SHAPES:
+                continue
+            for other in annotations[i + 1:]:
+                if other.annotation_type not in OBJECT_SHAPES or ann.project_class_id != other.project_class_id or not ann.bbox or not other.bbox:
+                    continue
+                if not all(key in ann.bbox and key in other.bbox for key in ("x", "y", "w", "h")):
+                    continue
+                overlap = compute_box_iou(ann.bbox, other.bbox)
+                if overlap >= 0.90:
+                    record(ann, "DUPLICATE_BOX", "error", f"Duplicate annotation with IoU={overlap:.2f}.", other)
     await db.commit()
-
     return {
-        "project_id": project_id,
-        "total_annotations_scanned": len(annotations),
-        "total_flags": len(created_flags),
-        "flags": created_flags,
+        "project_id": project_id, "total_annotations_scanned": sum(len(media.annotations) for media in media_list),
+        "total_flags": len(flags), "flags": flags, "similar_images": similar, "dismissed_count": dismissed_count,
     }
-

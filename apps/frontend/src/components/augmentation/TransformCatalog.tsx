@@ -74,41 +74,39 @@ export const TransformCatalog: React.FC<TransformCatalogProps> = ({ onAddTransfo
       <div className="relative">
         <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-500" />
         <Input
-          placeholder="Search transforms..."
+          aria-label="Search transforms"
+          placeholder="Search transforms"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           className="pl-8 h-8 text-xs bg-slate-900 border-slate-800 text-slate-200"
         />
       </div>
 
-      <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+      <div className="catalog-rows space-y-2 overflow-y-auto pr-1">
         {filteredCatalog.map((item) => (
           <div
             key={item.name}
             data-testid={`catalog-item-${item.name}`}
-            className="p-3 bg-slate-900/60 border border-slate-800 hover:border-slate-700 rounded-lg flex items-center justify-between transition-all"
+            className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-slate-800 p-3 transition-colors hover:border-slate-700"
           >
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-slate-200">{item.name}</span>
-                <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-800 text-blue-400 border border-slate-700/60">
-                  {item.category}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1 line-clamp-1">{item.description}</p>
+            <div className="min-w-0">
+              <p title={item.name} className="truncate text-xs font-medium text-slate-200">{item.name}</p>
+              <p className="mt-1 text-[11px] leading-snug text-slate-400">{item.category} · {item.description}</p>
             </div>
 
             <Button
               size="sm"
               variant="outline"
+              aria-label={`Add ${item.name}`}
               data-testid={`btn-add-transform-${item.name}`}
               onClick={() => onAddTransform({ name: item.name, params: { ...item.defaultParams } })}
-              className="border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs h-7 px-2.5 ml-2 shrink-0"
+              className="px-2"
             >
-              <Plus className="h-3.5 w-3.5 mr-1" /> Add
+              <Plus size={13} aria-hidden="true" /> Add
             </Button>
           </div>
         ))}
+        {!filteredCatalog.length && <p className="text-xs text-slate-400">No matching transforms</p>}
       </div>
     </div>
   );

@@ -7,7 +7,7 @@ class Settings(BaseSettings):
     API_HOST: str = "127.0.0.1"
     DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///./vision_studio.db")
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,app://."
-    PROJECT_NAME: str = "CV Studio API"
+    PROJECT_NAME: str = "Vision Studio API"
     VERSION: str = "1.0.0"
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")

@@ -12,7 +12,7 @@ from typing import Dict, Any, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from services.api.models import TrainingRun, ReproducibilityRecord, DatasetVersion
+from services.api.models import TrainingRun, ReproducibilityRecord, DatasetVersion, TrainingRecipeSnapshot
 
 
 def get_current_git_commit() -> Optional[str]:
@@ -57,6 +57,7 @@ async def create_training_snapshot(training_run_id: str, db: AsyncSession) -> Di
         if ds:
             dataset_sha = ds.sha256
 
+    recipe = await db.get(TrainingRecipeSnapshot, training_run_id)
     snapshot_data = {
         "training_run_id": training_run_id,
         "model_variant": run.model_variant,
@@ -64,6 +65,7 @@ async def create_training_snapshot(training_run_id: str, db: AsyncSession) -> Di
         "dataset_version_id": run.dataset_version_id,
         "dataset_sha256": dataset_sha,
         "augmentation_recipe_id": run.augmentation_recipe_id,
+        "augmentation_recipe": recipe.recipe if recipe else None,
         "git_commit": get_current_git_commit(),
         "python_version": sys.version.split()[0],
         "installed_packages": capture_environment_packages(),

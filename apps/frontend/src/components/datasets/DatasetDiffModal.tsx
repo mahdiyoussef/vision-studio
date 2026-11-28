@@ -10,6 +10,7 @@ interface DatasetDiffModalProps {
   v2Id: string;
   isOpen: boolean;
   onClose: () => void;
+  onOpenImage?: (mediaId: string, annotationId?: string) => void;
 }
 
 export const DatasetDiffModal: React.FC<DatasetDiffModalProps> = ({
@@ -17,6 +18,7 @@ export const DatasetDiffModal: React.FC<DatasetDiffModalProps> = ({
   v2Id,
   isOpen,
   onClose,
+  onOpenImage,
 }) => {
   const [diff, setDiff] = useState<DatasetDiffResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -51,16 +53,16 @@ export const DatasetDiffModal: React.FC<DatasetDiffModalProps> = ({
             {/* Summary Counters */}
             <div className="grid grid-cols-3 gap-3 text-center">
               <div className="p-2.5 bg-slate-950 rounded border border-slate-800">
-                <span className="text-[10px] text-slate-400 block uppercase font-medium">Added Images</span>
-                <span className="text-sm font-bold text-emerald-400">+{diff.added_images.length}</span>
+                <span className="text-[11px] text-slate-400 block uppercase font-medium">Added Images</span>
+                <span className="text-sm font-semibold text-emerald-400">+{diff.added_images.length}</span>
               </div>
               <div className="p-2.5 bg-slate-950 rounded border border-slate-800">
-                <span className="text-[10px] text-slate-400 block uppercase font-medium">Removed Images</span>
-                <span className="text-sm font-bold text-red-400">-{diff.removed_images.length}</span>
+                <span className="text-[11px] text-slate-400 block uppercase font-medium">Removed Images</span>
+                <span className="text-sm font-semibold text-red-400">-{diff.removed_images.length}</span>
               </div>
               <div className="p-2.5 bg-slate-950 rounded border border-slate-800">
-                <span className="text-[10px] text-slate-400 block uppercase font-medium">Net Label Delta</span>
-                <span className={`text-sm font-bold ${diff.annotations_delta >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                <span className="text-[11px] text-slate-400 block uppercase font-medium">Net Label Delta</span>
+                <span className={`text-sm font-semibold ${diff.annotations_delta >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
                   {diff.annotations_delta >= 0 ? `+${diff.annotations_delta}` : diff.annotations_delta}
                 </span>
               </div>
@@ -69,7 +71,7 @@ export const DatasetDiffModal: React.FC<DatasetDiffModalProps> = ({
             {/* Per-Class Deltas */}
             <div className="space-y-2 p-3 bg-slate-950 rounded-lg border border-slate-800">
               <h4 className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                <Tag className="h-3.5 w-3.5 text-blue-400" /> Per-Class Label Distribution Shift
+                <Tag className="h-3.5 w-3.5 text-brand-400" /> Per-Class Label Distribution Shift
               </h4>
               <div className="grid grid-cols-2 gap-2 text-xs">
                 {Object.entries(diff.class_distribution_deltas).map(([cls, delta]) => (
@@ -82,6 +84,33 @@ export const DatasetDiffModal: React.FC<DatasetDiffModalProps> = ({
                 ))}
               </div>
             </div>
+
+            {!!diff.changed_images?.length && (
+              <div className="space-y-2">
+                <h4 className="text-xs font-semibold text-slate-200">Changed images and labels</h4>
+                <ul className="max-h-48 space-y-2 overflow-y-auto">
+                  {diff.changed_images.map((image) => (
+                    <li key={image.media_id} className="space-y-1 rounded border border-slate-800 p-2 text-xs">
+                      {onOpenImage && image.available_in_newer_version
+                        ? <button type="button" className="text-brand-300 underline" onClick={() => onOpenImage(image.media_id)}>{image.filename}</button>
+                        : <span className="font-medium">{image.filename}</span>}
+                      {image.reasons.length > 0 && <p className="text-slate-400">{image.reasons.join(' · ')}</p>}
+                      <ul className="space-y-1 pl-3">
+                        {image.annotations.map((annotation) => (
+                          <li key={annotation.id}>
+                            {onOpenImage && image.available_in_newer_version && annotation.change !== 'removed'
+                              ? <button type="button" className="text-brand-300 underline" onClick={() => onOpenImage(image.media_id, annotation.id)}>
+                                  {annotation.label} · {annotation.change} · {annotation.id.slice(0, 8)}
+                                </button>
+                              : <span>{annotation.label} · {annotation.change} · {annotation.id.slice(0, 8)}</span>}
+                          </li>
+                        ))}
+                      </ul>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             {/* Added/Removed File Lists */}
             {diff.added_images.length > 0 && (

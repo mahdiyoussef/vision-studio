@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { SemanticSearchModal } from './SemanticSearchModal';
 
@@ -24,5 +24,17 @@ describe('SemanticSearchModal', () => {
     render(<SemanticSearchModal projectId="proj-1" isOpen={true} onClose={() => {}} />);
     expect(screen.getByText(/Local Semantic Search & Auto-Clustering/i)).toBeInTheDocument();
     expect(screen.getByText(/Auto-Clusters/i)).toBeInTheDocument();
+  });
+
+  it('exposes matching images as accessible actions', async () => {
+    const select = vi.fn();
+    render(<SemanticSearchModal projectId="proj-1" isOpen onClose={() => {}} onSelectMedia={select} />);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Visual search' }), { target: { value: 'crowded street' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Search$/ }));
+    const result = await screen.findByRole('button', { name: 'street1.jpg 92% match' });
+    result.focus();
+    expect(result).toHaveFocus();
+    fireEvent.click(result);
+    expect(select).toHaveBeenCalledWith('m-1');
   });
 });

@@ -1,24 +1,24 @@
 """Dataset snapshot service: immutable versioned manifests built on export_coco."""
-import hashlib
+import asyncio
 import json
 import os
+from pathlib import Path
 from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import func
+from sqlalchemy import func, update
 
 from services.api.models import DatasetVersion, Project
 from services.api.services.export_service import export_coco
+from services.api.services.frozen_dataset import FORMAT, freeze_dataset, manifest_hash
 
 STORAGE_DIR = os.path.abspath("./storage")
 VERSIONS_DIR = os.path.join(STORAGE_DIR, "versions")
 os.makedirs(VERSIONS_DIR, exist_ok=True)
 
 
-def _canonical_hash(payload: dict) -> str:
-    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()
+SNAPSHOT_BLOBS = Path(VERSIONS_DIR, "images")
 
 
 async def create_dataset_version(
@@ -33,21 +33,14 @@ async def create_dataset_version(
     if not project:
         raise ValueError("Project not found")
 
-    coco = await export_coco(project_id, train_ratio, db)
-    image_count = len(coco.get("images", []))
-    annotation_count = len(coco.get("annotations", []))
+    coco = await export_coco(project_id, train_ratio, db, training_snapshot=True)
+    full_manifest = await asyncio.to_thread(freeze_dataset, coco, train_ratio, SNAPSHOT_BLOBS)
+    sha = manifest_hash(full_manifest)
+    image_count = len(full_manifest["images"])
+    annotation_count = len(full_manifest["annotations"])
 
-    payload = {
-        "info": {"description": coco.get("info", {}).get("description", "")},
-        "categories": coco.get("categories", []),
-        "images": [{k: im[k] for k in ("file_name", "width", "height") if k in im} for im in coco.get("images", [])],
-        "annotations": coco.get("annotations", []),
-        "train_ratio": train_ratio,
-    }
-    sha = _canonical_hash(payload)
-    full_manifest = dict(coco)
-    full_manifest["train_ratio"] = train_ratio
-
+    # Serialize publication without holding a writer lock during image copies.
+    await db.execute(update(Project).where(Project.id == project_id).values(updated_at=Project.updated_at))
     # Idempotency: same hash -> return existing version instead of duplicating
     existing_stmt = select(DatasetVersion).where(
         DatasetVersion.project_id == project_id,
@@ -55,6 +48,7 @@ async def create_dataset_version(
     )
     existing = (await db.execute(existing_stmt)).scalars().first()
     if existing:
+        await db.commit()
         return existing
 
     max_v_stmt = select(func.max(DatasetVersion.version)).where(
@@ -105,6 +99,63 @@ async def restore_dataset_version(version_id: str, db: AsyncSession) -> DatasetV
     return row
 
 
+def _stable_snapshot_rows(manifest: dict):
+    images = {row["media_id"]: row for row in manifest.get("images", []) if row.get("media_id")}
+    ids = {row["id"]: media_id for media_id, row in images.items()}
+    categories = {row["id"]: row["name"] for row in manifest.get("categories", [])}
+    annotations: dict[str, dict] = {media_id: {} for media_id in images}
+    for row in manifest.get("annotations", []):
+        media_id = ids.get(row["image_id"])
+        if media_id and row.get("annotation_id"):
+            annotations[media_id][row["annotation_id"]] = {
+                "label": categories.get(row["category_id"], "Unknown"),
+                **{key: row.get(key) for key in ("bbox", "segmentation", "area")},
+            }
+    return images, annotations
+
+
+def _image_differences(before: dict, after: dict) -> list[dict]:
+    if before.get("format") != FORMAT or after.get("format") != FORMAT:
+        return []
+    old_images, old_annotations = _stable_snapshot_rows(before)
+    new_images, new_annotations = _stable_snapshot_rows(after)
+    changes = []
+    for image_id in sorted(old_images.keys() | new_images.keys()):
+        old = old_images.get(image_id)
+        new = new_images.get(image_id)
+        reasons = []
+        if old is None:
+            reasons.append("Image added")
+        elif new is None:
+            reasons.append("Image removed")
+        else:
+            if old["sha256"] != new["sha256"]:
+                reasons.append("Pixels changed")
+            if old["split"] != new["split"]:
+                reasons.append("Split changed")
+            if old.get("capture_group") != new.get("capture_group"):
+                reasons.append("Capture group changed")
+            if old["file_name"] != new["file_name"]:
+                reasons.append("Renamed")
+        previous = old_annotations.get(image_id, {})
+        current = new_annotations.get(image_id, {})
+        labels = []
+        for annotation_id in sorted(previous.keys() | current.keys()):
+            old_label = previous.get(annotation_id)
+            new_label = current.get(annotation_id)
+            if old_label != new_label:
+                labels.append({
+                    "id": annotation_id, "label": (new_label or old_label)["label"],
+                    "change": "added" if old_label is None else "removed" if new_label is None else "edited",
+                })
+        if reasons or labels:
+            changes.append({
+                "media_id": image_id, "filename": (new or old)["file_name"], "available_in_newer_version": new is not None,
+                "reasons": reasons, "annotations": labels,
+            })
+    return sorted(changes, key=lambda item: (item["filename"], item["media_id"]))
+
+
 def compute_dataset_diff(manifest1: dict, manifest2: dict) -> dict:
     """Computes semantic delta between two COCO dataset manifests."""
     imgs1 = {im.get("id"): im.get("file_name") for im in manifest1.get("images", [])}
@@ -145,6 +196,7 @@ def compute_dataset_diff(manifest1: dict, manifest2: dict) -> dict:
         "total_annotations_v2": len(anns2),
         "annotations_delta": len(anns2) - len(anns1),
         "class_distribution_deltas": class_deltas,
+        "changed_images": _image_differences(manifest1, manifest2),
     }
 
 
@@ -152,6 +204,8 @@ async def diff_dataset_versions(v1_id: str, v2_id: str, db: AsyncSession) -> dic
     """Fetch both versions and compute their semantic diff."""
     v1 = await restore_dataset_version(v1_id, db)
     v2 = await restore_dataset_version(v2_id, db)
+    if v1.project_id != v2.project_id:
+        raise ValueError("Select two versions from the same project.")
     diff = compute_dataset_diff(v1.manifest or {}, v2.manifest or {})
     return {
         "v1_id": v1.id,

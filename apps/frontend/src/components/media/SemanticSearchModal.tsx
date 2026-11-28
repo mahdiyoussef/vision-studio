@@ -1,5 +1,6 @@
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import React, { useState } from 'react';
-import { Search, X, Sparkles, PieChart, CheckCircle2, Image as ImageIcon } from 'lucide-react';
+import { Search, PieChart, CheckCircle2, Image as ImageIcon } from 'lucide-react';
 import { searchSemanticImages, listImageClusters, SemanticSearchResult, ClusterListResult } from '../../api/studioApi';
 import { getMediaThumbnailUrl } from '../../api/mediaApi';
 
@@ -18,6 +19,7 @@ export const SemanticSearchModal: React.FC<SemanticSearchModalProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
   const [searchResult, setSearchResult] = useState<SemanticSearchResult | null>(null);
   const [clusters, setClusters] = useState<ClusterListResult | null>(null);
   const [activeTab, setActiveTab] = useState<'search' | 'clusters'>('search');
@@ -27,12 +29,13 @@ export const SemanticSearchModal: React.FC<SemanticSearchModalProps> = ({
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!query.trim()) return;
+    setError('');
     setLoading(true);
     try {
       const data = await searchSemanticImages(projectId, query);
       setSearchResult(data);
-    } catch (err) {
-      console.error(err);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not search these images.');
     } finally {
       setLoading(false);
     }
@@ -40,53 +43,49 @@ export const SemanticSearchModal: React.FC<SemanticSearchModalProps> = ({
 
   const handleLoadClusters = async () => {
     setActiveTab('clusters');
+    setError('');
     setLoading(true);
     try {
       const data = await listImageClusters(projectId, 4);
       setClusters(data);
-    } catch (err) {
-      console.error(err);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not load image clusters.');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="bg-slate-900 border border-slate-700 rounded-xl max-w-3xl w-full p-6 shadow-2xl flex flex-col max-h-[85vh]">
-        {/* Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-slate-800">
-          <div className="flex items-center gap-2">
-            <Sparkles className="w-5 h-5 text-indigo-400" />
-            <h2 className="text-lg font-semibold text-white">Local Semantic Search & Auto-Clustering</h2>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+    <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="flex max-w-3xl flex-col">
+        <DialogHeader>
+          <DialogTitle>Local Semantic Search & Auto-Clustering</DialogTitle>
+          <DialogDescription>Find related images or inspect visual clusters in this project.</DialogDescription>
+        </DialogHeader>
 
         {/* Tab switcher */}
         <div className="flex items-center gap-2 pt-4">
           <button
-            onClick={() => setActiveTab('search')}
+            aria-pressed={activeTab === 'search'}
+            onClick={() => { setActiveTab('search'); setError(''); }}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors ${
-              activeTab === 'search' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:bg-slate-800'
+              activeTab === 'search' ? 'bg-brand-600 text-primary-foreground' : 'text-slate-400 hover:bg-slate-800'
             }`}
           >
             <Search className="w-3.5 h-3.5" /> Semantic Search
           </button>
           <button
             onClick={handleLoadClusters}
+            aria-pressed={activeTab === 'clusters'}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors ${
-              activeTab === 'clusters' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:bg-slate-800'
+              activeTab === 'clusters' ? 'bg-brand-600 text-primary-foreground' : 'text-slate-400 hover:bg-slate-800'
             }`}
           >
             <PieChart className="w-3.5 h-3.5" /> Auto-Clusters (UMAP / K-Means)
           </button>
         </div>
+
+        {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
 
         {/* Tab Content */}
         <div className="flex-1 overflow-y-auto py-4">
@@ -99,14 +98,15 @@ export const SemanticSearchModal: React.FC<SemanticSearchModalProps> = ({
                     type="text"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Search by visual concept: e.g. 'crowded intersection', 'rainy', 'vehicle'..."
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg pl-9 pr-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    aria-label="Visual search"
+                    placeholder="Search by visual concept"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg pl-9 pr-3 py-2 text-xs text-white focus:outline-none focus:border-brand-500"
                   />
                 </div>
                 <button
                   type="submit"
                   disabled={loading}
-                  className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition-colors"
+                  className="px-4 py-2 rounded-lg bg-brand-600 hover:bg-brand-500 text-primary-foreground text-xs font-medium transition-colors"
                 >
                   {loading ? 'Searching...' : 'Search'}
                 </button>
@@ -119,30 +119,30 @@ export const SemanticSearchModal: React.FC<SemanticSearchModalProps> = ({
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                     {searchResult.results.map((res) => (
-                      <div
+                      <button
+                        type="button"
                         key={res.id}
-                        onClick={() => {
-                          if (onSelectMedia) onSelectMedia(res.id);
-                        }}
-                        className="p-2 rounded-lg border border-slate-800 bg-slate-950/60 hover:border-indigo-500/50 cursor-pointer transition-all flex flex-col gap-2"
+                        onClick={() => onSelectMedia?.(res.id)}
+                        disabled={!onSelectMedia}
+                        className="min-w-0 p-2 rounded-lg border border-slate-800 bg-slate-950/60 hover:border-brand-500/50 transition-colors flex flex-col gap-2 text-left"
                       >
-                        <div className="h-28 rounded bg-slate-800 flex items-center justify-center overflow-hidden">
+                        <span className="h-28 w-full rounded bg-slate-800 flex items-center justify-center overflow-hidden">
                           <img
                             src={getMediaThumbnailUrl(res.id)}
-                            alt={res.filename}
+                            alt=""
                             className="w-full h-full object-cover"
                             onError={(e) => {
                               (e.target as HTMLImageElement).style.display = 'none';
                             }}
                           />
-                        </div>
-                        <div className="flex items-center justify-between text-xs">
+                        </span>
+                        <span className="flex w-full items-center justify-between gap-2 text-xs">
                           <span className="text-slate-300 truncate font-mono text-[11px]">{res.filename}</span>
-                          <span className="text-indigo-400 font-semibold text-[10px]">
+                          <span className="shrink-0 text-brand-400 font-medium text-[11px]">
                             {Math.round(res.similarity_score * 100)}% match
                           </span>
-                        </div>
-                      </div>
+                        </span>
+                      </button>
                     ))}
                   </div>
                 </div>
@@ -167,8 +167,8 @@ export const SemanticSearchModal: React.FC<SemanticSearchModalProps> = ({
                       className="p-4 rounded-xl border border-slate-800 bg-slate-950/60 flex flex-col justify-between"
                     >
                       <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-bold text-white">Cluster #{c.cluster_id + 1}</span>
-                        <span className="px-2 py-0.5 rounded text-[10px] bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+                        <span className="text-xs font-semibold text-white">Cluster #{c.cluster_id + 1}</span>
+                        <span className="px-2 py-0.5 rounded text-[11px] bg-brand-500/10 text-brand-400 border border-brand-500/20">
                           {c.size} assets
                         </span>
                       </div>
@@ -202,7 +202,7 @@ export const SemanticSearchModal: React.FC<SemanticSearchModalProps> = ({
             Close
           </button>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 };

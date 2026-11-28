@@ -102,3 +102,4 @@ def weighted_box_fusion(
             })
 
     return sorted(fused_results, key=lambda d: d["confidence"], reverse=True)
+

@@ -36,3 +36,6 @@ out/
 # Playwright / E2E
 test-results/
 playwright-report/
+
+# Rust
+/target/

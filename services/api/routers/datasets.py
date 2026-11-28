@@ -24,7 +24,7 @@ async def snapshot_dataset(project_id: str, body: DatasetVersionCreate, db: Asyn
     try:
         row = await create_dataset_version(project_id, body.description, body.train_ratio, db)
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=422, detail=str(e)) from e
     return DatasetVersionResponse.model_validate(row)
 
 

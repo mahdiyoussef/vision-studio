@@ -1,3 +1,4 @@
+import asyncio
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -6,8 +7,9 @@ from sqlalchemy.orm import selectinload
 
 from services.api.database import get_db
 from services.api.models import MediaAsset, Project, ProjectClass, Annotation
-from services.api.schemas import AnnotationCreate, AnnotationResponse, AutoLabelRequest, SmartMaskRequest
+from services.api.schemas import AnnotationResponse, AutoLabelRequest, SmartMaskRequest
 from services.api.services.auto_label_service import propose_boxes, smart_mask_box
+from services.api.services.ml_execution import MLUnavailable
 
 router = APIRouter(tags=["Auto-Label"])
 
@@ -34,7 +36,10 @@ async def auto_label_media(media_id: str, body: AutoLabelRequest, db: AsyncSessi
     else:
         target = _default_class(project.classes)
 
-    boxes = propose_boxes(media.file_path, media.width or 640, media.height or 480, body.confidence)
+    try:
+        boxes = await asyncio.to_thread(propose_boxes, media.file_path, media.width or 640, media.height or 480, body.confidence)
+    except MLUnavailable as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
     # Filter by requested confidence
     boxes = [b for b in boxes if b["confidence"] >= body.confidence]
 
@@ -53,7 +58,7 @@ async def auto_label_media(media_id: str, body: AutoLabelRequest, db: AsyncSessi
     if persist:
         for r in results:
             db.add(r)
-        media.annotation_status = "completed" if results else media.annotation_status
+        media.annotation_status = "in_progress" if results else media.annotation_status
         await db.commit()
         for r in results:
             await db.refresh(r)
@@ -88,7 +93,7 @@ async def smart_mask_click(body: SmartMaskRequest, db: AsyncSession = Depends(ge
     if not media:
         raise HTTPException(status_code=404, detail="Media asset not found")
     cls = (await db.execute(select(ProjectClass).where(ProjectClass.id == body.target_class_id))).scalars().first()
-    if not cls:
+    if not cls or cls.project_id != media.project_id:
         raise HTTPException(status_code=404, detail="Class not found")
     box = smart_mask_box(body.click_x, body.click_y, media.width or 640, media.height or 480, body.box_size)
     ann = Annotation(

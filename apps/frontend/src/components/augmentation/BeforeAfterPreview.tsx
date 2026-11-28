@@ -1,94 +1,58 @@
-import React from 'react';
-import { PreviewResponse } from '@/api/augmentationApi';
-import { Image as ImageIcon, RefreshCw } from 'lucide-react';
+import { useState } from 'react';
+import type { PreviewResponse } from '@/api/augmentationApi';
 
-interface BeforeAfterPreviewProps {
-  previewData: PreviewResponse | null;
-  isLoading: boolean;
+type Annotations = PreviewResponse['transformed_annotations'];
+
+interface PreviewFrameProps {
+  title: 'Original' | 'Transformed';
+  source?: string;
+  annotations?: Annotations;
+  empty: string;
 }
 
-export const BeforeAfterPreview: React.FC<BeforeAfterPreviewProps> = ({ previewData, isLoading }) => {
+function PreviewFrame({ title, source, annotations = [], empty }: PreviewFrameProps) {
+  const [loaded, setLoaded] = useState<{ source: string; width: number; height: number }>();
+  const [failedSource, setFailedSource] = useState<string>();
+  const dimensions = loaded?.source === source ? loaded : undefined;
+  const failed = source !== undefined && failedSource === source;
+  const transformed = title === 'Transformed';
   return (
-    <div className="grid grid-cols-2 gap-4 h-full">
-      {/* Original Image Panel */}
-      <div className="p-3 bg-slate-900 border border-slate-800 rounded-lg flex flex-col justify-between">
-        <div className="text-xs font-semibold text-slate-300 pb-2 border-b border-slate-800 flex items-center gap-1.5">
-          <ImageIcon className="h-3.5 w-3.5 text-slate-400" /> Original Image + BBox
-        </div>
-
-        <div className="flex-1 flex items-center justify-center my-3 relative overflow-hidden bg-slate-950 rounded border border-slate-800/80">
-          {previewData?.original_image_base64 ? (
-            <div className="relative inline-block">
-              <img
-                src={previewData.original_image_base64}
-                alt="Original Preview"
-                className="max-h-[280px] object-contain rounded"
+    <figure className="comparison-frame">
+      <figcaption>{title}</figcaption>
+      <div className="comparison-image" data-testid={transformed ? 'transformed-preview-panel' : undefined}>
+        {source && !failed ? (
+          <div className="comparison-image-content">
+            <img src={source} alt={`${title} Preview`} data-testid={transformed ? 'transformed-img' : undefined}
+              onError={() => setFailedSource(source)}
+              onLoad={({ currentTarget }) => setLoaded({ source, width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })} />
+            {dimensions?.width && dimensions.height ? annotations.map(({ bbox }, index) => (
+              <span
+                key={index}
+                className="comparison-box"
+                aria-hidden="true"
+                data-testid={transformed ? `tx-bbox-${index}` : `original-bbox-${index}`}
+                style={{
+                  insetInlineStart: `${bbox.x / dimensions.width * 100}%`,
+                  insetBlockStart: `${bbox.y / dimensions.height * 100}%`,
+                  width: `${bbox.w / dimensions.width * 100}%`,
+                  height: `${bbox.h / dimensions.height * 100}%`,
+                }}
               />
-              {/* Overlay sample bbox */}
-              <div
-                className="absolute border-2 border-blue-500 bg-blue-500/20"
-                style={{ top: '16.6%', left: '12.5%', width: '50%', height: '50%' }}
-              />
-            </div>
-          ) : (
-            <span className="text-xs text-slate-500">Original sample image</span>
-          )}
-        </div>
+            )) : null}
+          </div>
+        ) : <p role={failed ? 'status' : undefined}>{failed ? 'Could not load this preview' : empty}</p>}
       </div>
-
-      {/* Transformed Image Panel */}
-      <div className="p-3 bg-slate-900 border border-slate-800 rounded-lg flex flex-col justify-between">
-        <div className="text-xs font-semibold text-slate-300 pb-2 border-b border-slate-800 flex items-center justify-between">
-          <span className="flex items-center gap-1.5 text-emerald-400">
-            <SparklesIcon className="h-3.5 w-3.5" /> Transformed Preview
-          </span>
-          {isLoading && <RefreshCw className="h-3.5 w-3.5 animate-spin text-slate-400" />}
-        </div>
-
-        <div className="flex-1 flex items-center justify-center my-3 relative overflow-hidden bg-slate-950 rounded border border-slate-800/80" data-testid="transformed-preview-panel">
-          {previewData?.transformed_image_base64 ? (
-            <div className="relative inline-block">
-              <img
-                src={previewData.transformed_image_base64}
-                alt="Transformed Preview"
-                data-testid="transformed-img"
-                className="max-h-[280px] object-contain rounded"
-              />
-              {/* Overlay transformed bboxes */}
-              {previewData.transformed_annotations.map((ann, idx) => (
-                <div
-                  key={idx}
-                  data-testid={`tx-bbox-${idx}`}
-                  className="absolute border-2 border-emerald-400 bg-emerald-400/20"
-                  style={{
-                    left: `${(ann.bbox.x / 400) * 100}%`,
-                    top: `${(ann.bbox.y / 300) * 100}%`,
-                    width: `${(ann.bbox.w / 400) * 100}%`,
-                    height: `${(ann.bbox.h / 300) * 100}%`,
-                  }}
-                />
-              ))}
-            </div>
-          ) : (
-            <span className="text-xs text-slate-500">
-              {isLoading ? 'Applying Albumentations transforms...' : 'Click Preview to render transform'}
-            </span>
-          )}
-        </div>
-      </div>
-    </div>
+    </figure>
   );
-};
+}
 
-function SparklesIcon(props: any) {
+export function BeforeAfterPreview({ previewData, isLoading }: { previewData: PreviewResponse | null; isLoading: boolean }) {
   return (
-    <svg {...props} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth={2}
-        d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z"
-      />
-    </svg>
+    <div className="comparison-frames" aria-busy={isLoading}>
+      <PreviewFrame title="Original" source={previewData?.original_image_base64} annotations={previewData?.original_annotations}
+        empty={isLoading ? 'Loading source image…' : 'No source preview'} />
+      <PreviewFrame title="Transformed" source={previewData?.transformed_image_base64} annotations={previewData?.transformed_annotations}
+        empty={isLoading ? 'Applying transforms…' : 'Run a preview to compare results'} />
+    </div>
   );
 }

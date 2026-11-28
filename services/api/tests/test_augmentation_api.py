@@ -77,6 +77,7 @@ async def test_preview_endpoint_returns_transformed_image_and_annotations(client
     data = preview_resp.json()
     assert "transformed_image_base64" in data
     assert data["transformed_image_base64"].startswith("data:image/jpeg;base64,")
+    assert data["original_annotations"][0]["bbox"] == {"x": 50, "y": 50, "w": 100, "h": 100}
     assert len(data["transformed_annotations"]) == 1
     # Check that bbox x was mirrored
     tx_bbox = data["transformed_annotations"][0]["bbox"]

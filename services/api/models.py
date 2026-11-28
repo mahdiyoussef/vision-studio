@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 import uuid
 from typing import List, Optional
-from sqlalchemy import String, DateTime, ForeignKey, Text, UniqueConstraint, JSON, Integer
+from sqlalchemy import CheckConstraint, String, DateTime, ForeignKey, Text, UniqueConstraint, JSON, Integer
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from services.api.database import Base
 
@@ -57,6 +57,18 @@ class ProjectClass(Base):
     annotations: Mapped[List["Annotation"]] = relationship("Annotation", back_populates="project_class", cascade="all, delete-orphan", lazy="selectin")
 
 
+class ProjectClassRetirement(Base):
+    __tablename__ = "project_class_retirements"
+
+    source_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), index=True, nullable=False)
+    source_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    destination_id: Mapped[Optional[str]] = mapped_column(String(36))
+    destination_name: Mapped[Optional[str]] = mapped_column(String(100))
+    annotation_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+
+
 class MediaAsset(Base):
     __tablename__ = "media_assets"
 
@@ -68,11 +80,29 @@ class MediaAsset(Base):
     mime_type: Mapped[str] = mapped_column(String(100), nullable=False, default="image/jpeg")
     width: Mapped[Optional[int]] = mapped_column(nullable=True)
     height: Mapped[Optional[int]] = mapped_column(nullable=True)
+    capture_group: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     annotation_status: Mapped[str] = mapped_column(String(50), nullable=False, default="unannotated")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
 
     project: Mapped["Project"] = relationship("Project", back_populates="media_assets", lazy="selectin")
     annotations: Mapped[List["Annotation"]] = relationship("Annotation", back_populates="media_asset", cascade="all, delete-orphan", lazy="selectin")
+    geo_reference: Mapped[Optional["MediaGeoReference"]] = relationship(
+        cascade="all, delete-orphan", lazy="raise",
+    )
+
+
+class MediaGeoReference(Base):
+    __tablename__ = "media_geo_references"
+    __table_args__ = (
+        CheckConstraint("-180 <= west AND west < east AND east <= 180", name="ck_geo_longitudes"),
+        CheckConstraint("-90 <= south AND south < north AND north <= 90", name="ck_geo_latitudes"),
+    )
+
+    media_id: Mapped[str] = mapped_column(String(36), ForeignKey("media_assets.id", ondelete="CASCADE"), primary_key=True)
+    west: Mapped[float] = mapped_column()
+    south: Mapped[float] = mapped_column()
+    east: Mapped[float] = mapped_column()
+    north: Mapped[float] = mapped_column()
 
 
 class Annotation(Base):
@@ -81,7 +111,7 @@ class Annotation(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
     media_id: Mapped[str] = mapped_column(String(36), ForeignKey("media_assets.id", ondelete="CASCADE"), nullable=False)
     project_class_id: Mapped[str] = mapped_column(String(36), ForeignKey("project_classes.id", ondelete="CASCADE"), nullable=False)
-    annotation_type: Mapped[str] = mapped_column(String(50), nullable=False, default="box")  # "box" | "polygon"
+    annotation_type: Mapped[str] = mapped_column(String(50), nullable=False, default="box")
     coordinates: Mapped[dict] = mapped_column(JSON, nullable=False)  # JSON points list or box dict
     bbox: Mapped[dict] = mapped_column(JSON, nullable=False)  # {"x": float, "y": float, "w": float, "h": float}
     area: Mapped[float] = mapped_column(nullable=False, default=0.0)
@@ -91,6 +121,15 @@ class Annotation(Base):
 
     media_asset: Mapped["MediaAsset"] = relationship("MediaAsset", back_populates="annotations", lazy="selectin")
     project_class: Mapped["ProjectClass"] = relationship("ProjectClass", back_populates="annotations", lazy="selectin")
+
+
+class MediaImportSession(Base):
+    __tablename__ = "media_import_sessions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    entries: Mapped[list] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
 
 
 class AugmentationRecipe(Base):
@@ -116,6 +155,10 @@ class TrainingRun(Base):
     model_variant: Mapped[str] = mapped_column(String(100), nullable=False, default="yolov8n.pt")
     status: Mapped[str] = mapped_column(String(50), nullable=False, default="queued")  # queued | running | completed | failed | cancelled
     config_yaml: Mapped[str] = mapped_column(Text, nullable=False)
+    execution_mode: Mapped[str] = mapped_column(String(10), nullable=False, default="unknown", server_default="unknown")
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    worker_token: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    lease_expires_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     metrics_history: Mapped[list] = mapped_column(JSON, nullable=False, default=list)  # list of epoch metric dicts
     checkpoint_path: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -126,6 +169,25 @@ class TrainingRun(Base):
 
     project: Mapped["Project"] = relationship("Project", lazy="selectin")
     augmentation_recipe: Mapped[Optional["AugmentationRecipe"]] = relationship("AugmentationRecipe", lazy="selectin")
+
+
+class TrainingRecipeSnapshot(Base):
+    __tablename__ = "training_recipe_snapshots"
+
+    training_run_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("training_runs.id", ondelete="CASCADE"), primary_key=True,
+    )
+    recipe: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
+class TrainingEvent(Base):
+    __tablename__ = "training_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    training_run_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("training_runs.id", ondelete="CASCADE"), index=True, nullable=False,
+    )
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
 
 
 class DatasetVersion(Base):
@@ -187,6 +249,45 @@ class BenchmarkResult(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
 
 
+class ModelEvaluation(Base):
+    __tablename__ = "model_evaluations"
+
+    benchmark_id: Mapped[str] = mapped_column(ForeignKey("benchmark_results.id", ondelete="CASCADE"), primary_key=True)
+    dataset_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    checkpoint_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    artifact_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    artifact_path: Mapped[str] = mapped_column(Text, nullable=False)
+    report: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
+class ModelStageChange(Base):
+    __tablename__ = "model_stage_changes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    model_id: Mapped[str] = mapped_column(ForeignKey("model_versions.id", ondelete="CASCADE"), index=True)
+    replaced_model_id: Mapped[Optional[str]] = mapped_column(ForeignKey("model_versions.id", ondelete="SET NULL"))
+    evaluation_id: Mapped[Optional[str]] = mapped_column(ForeignKey("model_evaluations.benchmark_id", ondelete="SET NULL"))
+    from_stage: Mapped[Optional[str]] = mapped_column(String(50))
+    to_stage: Mapped[Optional[str]] = mapped_column(String(50))
+    action: Mapped[str] = mapped_column(String(20), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+
+
+class InferenceJob(Base):
+    __tablename__ = "inference_jobs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    source: Mapped[str] = mapped_column(String(10), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    inputs: Mapped[dict] = mapped_column(JSON, nullable=False)
+    model: Mapped[dict] = mapped_column(JSON, nullable=False)
+    cursor: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    total: Mapped[int] = mapped_column(Integer, nullable=False)
+    results: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+
+
 class InferenceLog(Base):
     __tablename__ = "inference_logs"
 
@@ -211,6 +312,9 @@ class LintFlagRecord(Base):
     severity: Mapped[str] = mapped_column(String(32), nullable=False, default="warning")
     message: Mapped[str] = mapped_column(Text, nullable=False)
     dismissed: Mapped[bool] = mapped_column(default=False, nullable=False)
+    rule_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    issue_signature: Mapped[Optional[str]] = mapped_column(String(64))
+    dismissal_reason: Mapped[Optional[str]] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
 
 
@@ -258,6 +362,19 @@ class ReviewRecord(Base):
     reviewer_name: Mapped[str] = mapped_column(String(100), nullable=False, default="Lead Reviewer")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
+
+
+class AnnotationReviewDecision(Base):
+    __tablename__ = "annotation_review_decisions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    media_id: Mapped[str] = mapped_column(String(36), ForeignKey("media_assets.id", ondelete="CASCADE"), nullable=False, index=True)
+    annotation_revision: Mapped[str] = mapped_column(String(66), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    reviewer_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
 
 
 class CameraRecord(Base):

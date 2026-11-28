@@ -154,3 +154,4 @@ def predict_sam(
         "area": area,
         "bbox": bbox,
     }
+

@@ -18,21 +18,26 @@ SUPPORTED_TRANSFORMS = {
 }
 
 
-def build_albumentations_pipeline(pipeline_spec: List[Dict[str, Any]]) -> A.Compose:
+def build_albumentations_pipeline(
+    pipeline_spec: List[Dict[str, Any]], *, seed: int | None = None, strict: bool = False,
+) -> A.Compose:
     transforms = []
     for step in pipeline_spec:
         name = step.get("name")
-        params = step.get("params", {})
+        params = dict(step.get("params", {}))
         if name in SUPPORTED_TRANSFORMS:
             # Force p=1.0 for predictable preview if p not provided
             if "p" not in params:
                 params["p"] = 1.0
             builder = SUPPORTED_TRANSFORMS[name]
             transforms.append(builder(**params))
+        elif strict:
+            raise ValueError(f"Unsupported augmentation transform: {name}.")
 
     return A.Compose(
         transforms,
-        bbox_params=A.BboxParams(format="pascal_voc", label_fields=["category_ids"])
+        bbox_params=A.BboxParams(format="pascal_voc", label_fields=["category_ids"]),
+        seed=seed,
     )
 
 

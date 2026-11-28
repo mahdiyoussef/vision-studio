@@ -122,12 +122,12 @@ async def test_confusion_matrix_and_pr_curve(client: AsyncClient, db_session: As
     await db_session.commit()
 
     res = await client.get(f"/training-runs/{run.id}/metrics/confusion-matrix")
-    assert res.status_code == 200
-    assert "matrix" in res.json()
+    assert res.status_code == 409
+    assert "measured ONNX benchmark" in res.json()["detail"]
 
     pr_res = await client.get(f"/training-runs/{run.id}/metrics/pr-curves/car")
-    assert pr_res.status_code == 200
-    assert "auc" in pr_res.json()
+    assert pr_res.status_code == 409
+    assert "measured ONNX benchmark" in pr_res.json()["detail"]
 
 
 @pytest.mark.asyncio
@@ -230,12 +230,15 @@ async def test_batch_augmentation_preview_api(client: AsyncClient, db_session: A
 
 
 @pytest.mark.asyncio
-async def test_reproducibility_snapshot_api(client: AsyncClient, db_session: AsyncSession):
+@pytest.mark.parametrize(("mode", "replay_status"), [("unknown", 409), ("demo", 201)])
+async def test_reproducibility_snapshot_api(client: AsyncClient, db_session: AsyncSession, mode, replay_status):
     proj = Project(user_id="u1", name="Snapshot Project", task_type="detection")
     db_session.add(proj)
     await db_session.flush()
 
-    run = TrainingRun(project_id=proj.id, name="Train-Snapshot", config_yaml="epochs: 1", status="completed")
+    run = TrainingRun(
+        project_id=proj.id, name="Train-Snapshot", config_yaml="epochs: 1", status="completed", execution_mode=mode,
+    )
     db_session.add(run)
     await db_session.commit()
 
@@ -249,10 +252,14 @@ async def test_reproducibility_snapshot_api(client: AsyncClient, db_session: Asy
 
     # Re-run from snapshot
     re_res = await client.post(f"/training-runs/{run.id}/re-run")
-    assert re_res.status_code == 201
+    assert re_res.status_code == replay_status
     re_data = re_res.json()
-    assert "Replay:" in re_data["name"]
-    assert re_data["status"] == "queued"
+    if mode == "demo":
+        assert "Replay:" in re_data["name"]
+        assert re_data["status"] == "queued"
+        assert re_data["execution_mode"] == "demo"
+    else:
+        assert "no frozen dataset" in re_data["detail"]
 
 
 
@@ -447,8 +454,22 @@ async def test_video_box_propagation(client: AsyncClient, db_session: AsyncSessi
 # --- F14: RTSP / IP Camera Connector Tests ---
 
 @pytest.mark.asyncio
-async def test_camera_rtsp_and_snapshots(client: AsyncClient, db_session: AsyncSession):
+async def test_camera_rtsp_and_snapshots(client: AsyncClient, db_session: AsyncSession, monkeypatch):
+    import numpy as np
     from services.api.services.camera_service import CameraService
+
+    # Exercise snapshot registration with a local generated frame instead of connecting to a camera.
+    class FixtureCapture:
+        def isOpened(self):
+            return True
+
+        def read(self):
+            return True, np.zeros((40, 60, 3), dtype=np.uint8)
+
+        def release(self):
+            pass
+
+    monkeypatch.setattr("services.api.services.inference_sources.cv2.VideoCapture", lambda *_: FixtureCapture())
 
     # 1. URL validation
     assert CameraService.validate_stream_url("rtsp://admin:pass@192.168.1.50:554/stream1") is True

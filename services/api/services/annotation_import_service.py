@@ -7,13 +7,20 @@ Parses external CV annotation formats and ingests them into the project:
 - YOLO txt format (class_idx x_center y_center width height)
 - COCO JSON (images, categories, annotations)
 """
+import asyncio
 import json
+from math import isfinite
 import xml.etree.ElementTree as ET
 from typing import Dict, Any, List, Tuple
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from services.api.models import Project, ProjectClass, MediaAsset, Annotation
+from services.api.models import Project, ProjectClass, Annotation
+from services.api.schemas import AnnotationCreate
+from services.api.services.annotation_state import lock_annotation_image
+from services.api.services.annotation_validation import check_polygon_budget, coordinates, point_geometry, validated_annotation
+from services.api.services.project_classes import lock_project
 
 
 def parse_pascal_voc(xml_content: str, img_width: float = 1.0, img_height: float = 1.0) -> List[Dict[str, Any]]:
@@ -53,9 +60,11 @@ def parse_pascal_voc(xml_content: str, img_width: float = 1.0, img_height: float
     return items
 
 
-def parse_cvat_xml(xml_content: str) -> List[Dict[str, Any]]:
+def parse_cvat_xml(xml_content: str, *, single_image: bool = False) -> List[Dict[str, Any]]:
     """Parse CVAT XML 1.1 annotations."""
     root = ET.fromstring(xml_content)
+    if single_image and len(root.findall("image")) != 1:
+        raise ValueError("Import one CVAT image at a time from this screen.")
     items = []
 
     for img in root.findall("image"):
@@ -84,54 +93,45 @@ def parse_cvat_xml(xml_content: str) -> List[Dict[str, Any]]:
     return items
 
 
+LABELME_SHAPES = {
+    "rectangle": "box", "polygon": "polygon", "circle": "circle",
+    "point": "point", "line": "line", "linestrip": "polyline",
+}
+
+
 def parse_labelme_json(json_content: str) -> List[Dict[str, Any]]:
-    """Parse LabelMe JSON format (boxes and polygons)."""
+    """Return LabelMe shapes with coordinates normalized to their source image."""
     data = json.loads(json_content)
-    img_w = float(data.get("imageWidth", 1.0)) or 1.0
-    img_h = float(data.get("imageHeight", 1.0)) or 1.0
-    shapes = data.get("shapes", [])
+    width, height = float(data.get("imageWidth", 1.0)), float(data.get("imageHeight", 1.0))
+    if not all(isfinite(value) and value > 0 for value in (width, height)):
+        raise ValueError("LabelMe image dimensions must be positive.")
+    shapes = data.get("shapes")
+    if not isinstance(shapes, list) or not 1 <= len(shapes) <= 3000:
+        raise ValueError("Choose a file containing 1–3000 supported annotations.")
+    check_polygon_budget(shape.get("points") for shape in shapes if shape.get("shape_type", "polygon") == "polygon")
 
     items = []
     for shape in shapes:
-        label = shape.get("label", "object")
-        points = shape.get("points", [])
-        shape_type = shape.get("shape_type", "polygon")
-
-        if shape_type == "rectangle" and len(points) >= 2:
-            x1, y1 = points[0]
-            x2, y2 = points[1]
-            xmin, xmax = min(x1, x2), max(x1, x2)
-            ymin, ymax = min(y1, y2), max(y1, y2)
-
-            nx = xmin / img_w
-            ny = ymin / img_h
-            nw = (xmax - xmin) / img_w
-            nh = (ymax - ymin) / img_h
-
-            items.append({
-                "class_name": label,
-                "annotation_type": "box",
-                "bbox": {"x": round(nx, 4), "y": round(ny, 4), "w": round(nw, 4), "h": round(nh, 4)},
-                "coordinates": {"x": round(nx, 4), "y": round(ny, 4), "w": round(nw, 4), "h": round(nh, 4)},
-                "area": round(nw * nh, 4),
-            })
-        elif len(points) >= 3:
-            # Normalized polygon points
-            norm_points = [[round(p[0] / img_w, 4), round(p[1] / img_h, 4)] for p in points]
-            xs = [p[0] for p in norm_points]
-            ys = [p[1] for p in norm_points]
-            bx = min(xs)
-            by = min(ys)
-            bw = max(xs) - bx
-            bh = max(ys) - by
-
-            items.append({
-                "class_name": label,
-                "annotation_type": "polygon",
-                "bbox": {"x": bx, "y": by, "w": bw, "h": bh},
-                "coordinates": {"points": norm_points},
-                "area": round(bw * bh, 4),
-            })
+        shape_type = LABELME_SHAPES.get(shape.get("shape_type", "polygon"))
+        if shape_type is None:
+            raise ValueError("Unsupported LabelMe shape type.")
+        points = shape["points"]
+        if shape_type == "box":
+            if not isinstance(points, list) or len(points) != 2:
+                raise ValueError("A rectangle needs two opposite corners.")
+            (x1, y1), (x2, y2) = (coordinates(point) for point in points)
+            bbox = dict(x=min(x1, x2), y=min(y1, y2), w=abs(x2 - x1), h=abs(y2 - y1))
+            shape_coordinates = None
+            area = bbox["w"] * bbox["h"]
+        else:
+            geometry = point_geometry(shape_type, points)
+            bbox, area = geometry["bbox"], geometry["area"]
+            shape_coordinates = {"points": [[x / width, y / height] for x, y in geometry["coordinates"]["points"]]}
+        normalized_bbox = {key: value / (width if key in {"x", "w"} else height) for key, value in bbox.items()}
+        items.append({
+            "class_name": shape["label"], "annotation_type": shape_type, "bbox": normalized_bbox,
+            "coordinates": shape_coordinates or normalized_bbox, "area": area / (width * height),
+        })
     return items
 
 
@@ -149,6 +149,19 @@ def detect_annotation_format(content: str) -> str:
     return "unknown"
 
 
+def parse_annotation_file(raw_content, forced_format):
+    fmt = detect_annotation_format(raw_content) if forced_format == "auto" else forced_format
+    if fmt in {"pascal_voc", "cvat_xml"} and "<!DOCTYPE" in raw_content.upper():
+        raise ValueError("Annotation XML cannot contain a document type declaration.")
+    if fmt == "pascal_voc":
+        return parse_pascal_voc(raw_content)
+    if fmt == "cvat_xml":
+        return parse_cvat_xml(raw_content, single_image=True)
+    if fmt == "labelme":
+        return parse_labelme_json(raw_content)
+    raise ValueError("Unsupported annotation file format.")
+
+
 async def import_annotations_to_media(
     project_id: str,
     media_id: str,
@@ -157,16 +170,16 @@ async def import_annotations_to_media(
     forced_format: str = "auto"
 ) -> Tuple[int, List[str]]:
     """Parse content and import annotations into a target media asset."""
-    fmt = detect_annotation_format(raw_content) if forced_format == "auto" else forced_format
-
-    if fmt == "pascal_voc":
-        items = parse_pascal_voc(raw_content)
-    elif fmt == "cvat_xml":
-        items = parse_cvat_xml(raw_content)
-    elif fmt == "labelme":
-        items = parse_labelme_json(raw_content)
-    else:
-        raise ValueError(f"Unsupported or unrecognized annotation format: {fmt}")
+    items = await asyncio.to_thread(parse_annotation_file, raw_content, forced_format)
+    if not 1 <= len(items) <= 3000:
+        raise ValueError("Choose a file containing 1–3000 supported annotations.")
+    check_polygon_budget(item["coordinates"].get("points") for item in items if item["annotation_type"] == "polygon")
+    await lock_project(db, project_id)
+    media = await lock_annotation_image(media_id, db)
+    if media is None or media.project_id != project_id:
+        raise HTTPException(404, "Image not found in this project.")
+    if not media.width or not media.height:
+        raise ValueError("The image dimensions are unavailable.")
 
     # Fetch project and existing classes
     proj_q = select(Project).where(Project.id == project_id)
@@ -175,7 +188,7 @@ async def import_annotations_to_media(
     if not proj:
         raise ValueError(f"Project not found: {project_id}")
 
-    class_map = {c.name.lower(): c.id for c in proj.classes}
+    class_map = {c.name.casefold(): c.id for c in proj.classes}
     new_classes = []
 
     # Palette for new classes
@@ -183,8 +196,11 @@ async def import_annotations_to_media(
 
     imported_count = 0
     for it in items:
-        c_name = it["class_name"]
-        if c_name.lower() not in class_map:
+        c_name = it["class_name"].strip()
+        if not c_name or len(c_name) > 100:
+            raise ValueError("Use non-empty annotation label names up to 100 characters.")
+        key = c_name.casefold()
+        if key not in class_map:
             # Create project class
             new_cls = ProjectClass(
                 project_id=project_id,
@@ -193,21 +209,32 @@ async def import_annotations_to_media(
             )
             db.add(new_cls)
             await db.flush()
-            class_map[c_name.lower()] = new_cls.id
+            class_map[key] = new_cls.id
             new_classes.append(c_name)
 
+        shape_type = it["annotation_type"]
+        if shape_type == "box":
+            bbox = {key: value * (media.width if key in ("x", "w") else media.height) for key, value in it["bbox"].items()}
+            shape = bbox
+        else:
+            points = [[x * media.width, y * media.height] for x, y in it["coordinates"]["points"]]
+            geometry = point_geometry(shape_type, points)
+            shape, bbox = geometry["coordinates"], geometry["bbox"]
+        incoming = AnnotationCreate(
+            project_class_id=class_map[key],
+            annotation_type=shape_type,
+            coordinates=shape,
+            bbox=bbox,
+        )
+        geometry = validated_annotation(incoming, media.width, media.height)
         ann = Annotation(
-            media_id=media_id,
-            project_class_id=class_map[c_name.lower()],
-            annotation_type=it["annotation_type"],
-            coordinates=it["coordinates"],
-            bbox=it["bbox"],
-            area=it["area"],
-            is_model_generated=False,
+            media_id=media_id, project_class_id=incoming.project_class_id,
+            annotation_type=incoming.annotation_type, **geometry,
         )
         db.add(ann)
         imported_count += 1
 
+    media.annotation_status = "completed"
     await db.commit()
     return imported_count, new_classes
 

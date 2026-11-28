@@ -1,12 +1,8 @@
-"""YOLO training runner: tries real `ultralytics` when installed, else falls back.
-
-Keeps the existing WebSocket/metric protocol intact so the frontend and all
-existing tests keep working with or without torch installed.
-"""
+"""YOLO training with an explicit, artifact-free demo mode."""
 import asyncio
 import os
-import tempfile
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Optional
+from services.api.services.ml_execution import MLUnavailable, require_checkpoint
 
 STORAGE_DIR = os.path.abspath("./storage")
 CHECKPOINT_DIR = os.path.join(STORAGE_DIR, "checkpoints")
@@ -56,22 +52,10 @@ async def run_epochs(
     data_yaml_path: Optional[str] = None,
     model_variant: str = "yolov8n.pt",
     device: str = "cpu",
+    demo_mode: bool = False,
+    artifact_directory: str | None = None,
 ) -> Dict[str, Any]:
-    """Run training epochs.
-
-    If ultralytics+torch are installed AND a valid data_yaml exists, runs real
-    YOLO training in a thread (per-epoch callback via ultralytics callback).
-    Otherwise runs the fast deterministic simulation (CI-safe).
-    Returns {"checkpoint_path": str, "device": str, "used_real": bool}.
-    """
-    use_real = (
-        data_yaml_path
-        and os.path.exists(data_yaml_path or "")
-        and is_ultralytics_available()
-        and os.environ.get("VISION_STUDIO_FORCE_SIM", "") != "1"
-    )
-
-    if not use_real:
+    if demo_mode:
         for epoch in range(1, epochs + 1):
             if is_cancelled():
                 raise asyncio.CancelledError()
@@ -80,12 +64,12 @@ async def run_epochs(
             res = on_epoch(metrics)
             if asyncio.iscoroutine(res):
                 await res
-        ckpt = os.path.join(CHECKPOINT_DIR, run_id, "weights", "best.pt")
-        os.makedirs(os.path.dirname(ckpt), exist_ok=True)
-        if not os.path.exists(ckpt):
-            with open(ckpt, "wb") as f:
-                f.write(b"VISION-STUDIO-SIM-CHECKPOINT")
-        return {"checkpoint_path": ckpt, "device": device, "used_real": False}
+        return {"checkpoint_path": None, "device": "simulation"}
+
+    if not is_ultralytics_available():
+        raise MLUnavailable("Install Ultralytics and PyTorch in the backend environment, or start a demo run.")
+    if not data_yaml_path or not os.path.isfile(data_yaml_path):
+        raise MLUnavailable("Training data could not be prepared. Check the project images and labels.")
 
     # ---- Real ultralytics path (threaded, non-blocking event loop) ----
     loop = asyncio.get_event_loop()
@@ -94,24 +78,32 @@ async def run_epochs(
     def _train_blocking():
         from ultralytics import YOLO
         model = YOLO(model_variant)
-        epoch_metrics: List[Dict[str, Any]] = []
+        last_epoch = 0
 
         def _on_epoch_end(trainer):
+            nonlocal last_epoch
+            if is_cancelled():
+                trainer.stop = True
+                return
             try:
-                m = trainer.metrics or {}
-                ep = int(getattr(trainer, "epoch", len(epoch_metrics)))
+                epoch = int(trainer.epoch) + 1
+                # Ultralytics invokes this callback again during final checkpoint validation.
+                if epoch <= last_epoch:
+                    return
+                validation = trainer.metrics or {}
+                losses = trainer.label_loss_items(trainer.tloss)
                 point = {
-                    "epoch": ep + 1,
-                    "box_loss": float(m.get("train/box_loss", 0) or 0),
-                    "cls_loss": float(m.get("train/cls_loss", 0) or 0),
-                    "dfl_loss": float(m.get("train/dfl_loss", 0) or 0),
-                    "map50": float(m.get("metrics/mAP50(B)", 0) or 0),
-                    "map50_95": float(m.get("metrics/mAP50-95(B)", 0) or 0),
-                    "precision": float(m.get("metrics/precision(B)", 0) or 0),
-                    "recall": float(m.get("metrics/recall(B)", 0) or 0),
+                    "epoch": epoch,
+                    "box_loss": float(losses.get("train/box_loss", 0) or 0),
+                    "cls_loss": float(losses.get("train/cls_loss", 0) or 0),
+                    "dfl_loss": float(losses.get("train/dfl_loss", 0) or 0),
+                    "map50": float(validation.get("metrics/mAP50(B)", 0) or 0),
+                    "map50_95": float(validation.get("metrics/mAP50-95(B)", 0) or 0),
+                    "precision": float(validation.get("metrics/precision(B)", 0) or 0),
+                    "recall": float(validation.get("metrics/recall(B)", 0) or 0),
                 }
-                epoch_metrics.append(point)
-                asyncio.run_coroutine_threadsafe(_push(point), loop)
+                asyncio.run_coroutine_threadsafe(_push(point), loop).result()
+                last_epoch = epoch
             except Exception:
                 pass
 
@@ -124,7 +116,7 @@ async def run_epochs(
             model.add_callback("on_fit_epoch_end", _on_epoch_end)
         except Exception:
             pass
-        save_dir = os.path.join(CHECKPOINT_DIR, run_id)
+        save_dir = os.path.join(CHECKPOINT_DIR, run_id, artifact_directory or "")
         try:
             model.train(
                 data=data_yaml_path,
@@ -133,6 +125,7 @@ async def run_epochs(
                 batch=int(config.get("batch", 4)),
                 device=device,
                 workers=int(config.get("workers", 0)),
+                seed=int(config.get("seed", 0)),
                 patience=int(config.get("patience", 10)),
                 project=save_dir,
                 name="weights",
@@ -142,7 +135,6 @@ async def run_epochs(
         except Exception as e:
             holder["error"] = e
             return
-        holder["metrics"] = epoch_metrics
         cand = os.path.join(save_dir, "weights", "weights", "best.pt")
         alt = os.path.join(save_dir, "weights", "best.pt")
         holder["ckpt"] = cand if os.path.exists(cand) else alt
@@ -150,11 +142,8 @@ async def run_epochs(
     await loop.run_in_executor(None, _train_blocking)
     if "error" in holder:
         raise holder["error"]
+    if is_cancelled():
+        raise asyncio.CancelledError()
     ckpt = holder.get("ckpt")
-    if not ckpt or not os.path.exists(ckpt):
-        # Fall back to sim checkpoint so downstream registry never breaks
-        ckpt = os.path.join(CHECKPOINT_DIR, run_id, "weights", "best.pt")
-        os.makedirs(os.path.dirname(ckpt), exist_ok=True)
-        with open(ckpt, "wb") as f:
-            f.write(b"VISION-STUDIO-FALLBACK-CHECKPOINT")
-    return {"checkpoint_path": ckpt, "device": device, "used_real": True}
+    require_checkpoint(ckpt)
+    return {"checkpoint_path": ckpt, "device": device}

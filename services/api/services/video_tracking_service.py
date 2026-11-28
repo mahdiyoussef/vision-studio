@@ -73,3 +73,4 @@ class VideoTrackingService:
                 propagated_annotations.append(propagated_annot)
 
         return propagated_annotations
+

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   TrainingRun,
-  TrainingMetricPoint,
+  TrainingStreamState,
   createTrainingRun,
   fetchTrainingRuns,
   cancelTrainingRun,
@@ -14,10 +14,13 @@ import { YamlConfigEditor } from '@/components/training/YamlConfigEditor';
 import { LiveMetricChart } from '@/components/training/LiveMetricChart';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { PlayCircle, StopCircle, Cpu, Clock, CheckCircle2, XCircle, AlertTriangle, RefreshCw } from 'lucide-react';
+import { WorkspaceHeading } from '@/components/WorkspaceHeading';
+import { PlayCircle, StopCircle, Clock, CheckCircle2, XCircle, AlertTriangle, RefreshCw } from 'lucide-react';
 
 interface TrainingConsoleViewProps {
   projectId?: string;
+  defaultTrainingDevice?: string;
+  onOpenDatasetImage?: (mediaId: string, annotationId?: string) => void;
 }
 
 const DEFAULT_CONFIG_YAML = `epochs: 10
@@ -28,10 +31,20 @@ lr0: 0.01
 workers: 4
 `;
 
-export const TrainingConsoleView: React.FC<TrainingConsoleViewProps> = ({ projectId }) => {
+export const TrainingConsoleView: React.FC<TrainingConsoleViewProps> = ({ projectId, defaultTrainingDevice = 'auto', onOpenDatasetImage }) => {
   const [runs, setRuns] = useState<TrainingRun[]>([]);
   const [recipes, setRecipes] = useState<AugmentationRecipe[]>([]);
-  const [selectedRun, setSelectedRun] = useState<TrainingRun | null>(null);
+  const [selectedRunId, setSelectedRunId] = useState<string>();
+  const [connection, setConnection] = useState<TrainingStreamState>('connecting');
+  const [loadError, setLoadError] = useState('');
+  const [configurationError, setConfigurationError] = useState('');
+  const [launchError, setLaunchError] = useState('');
+  const [cancelError, setCancelError] = useState('');
+  const [cancelPending, setCancelPending] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const [streamRetry, setStreamRetry] = useState(0);
+  const selectedRun = runs.find((run) => run.id === selectedRunId) ?? runs[0];
+  const activeRunId = selectedRun?.id;
 
   // Form state
   const [runName, setRunName] = useState('yolov8n-run-1');
@@ -39,95 +52,115 @@ export const TrainingConsoleView: React.FC<TrainingConsoleViewProps> = ({ projec
   const [selectedRecipeId, setSelectedRecipeId] = useState<string>('');
   const [selectedVersion, setSelectedVersion] = useState<DatasetVersion | null>(null);
   const [presets, setPresets] = useState<{ name: string; yaml: string }[]>([]);
-  const [configYaml, setConfigYaml] = useState(DEFAULT_CONFIG_YAML);
+  const [configYaml, setConfigYaml] = useState(() => defaultTrainingDevice === 'auto' ? DEFAULT_CONFIG_YAML
+    : `${DEFAULT_CONFIG_YAML}device: "${defaultTrainingDevice.replace(/^cuda:/, '')}"\n`);
   const [isConfigValid, setIsConfigValid] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  // Live metrics for currently active/selected run
-  const [activeMetrics, setActiveMetrics] = useState<TrainingMetricPoint[]>([]);
-
-  const loadRuns = async () => {
-    if (!projectId) return;
-    try {
-      const data = await fetchTrainingRuns(projectId);
-      setRuns(data);
-      if (data.length > 0 && !selectedRun) {
-        setSelectedRun(data[0]);
-        setActiveMetrics(data[0].metrics_history || []);
-      }
-    } catch (err) {
-      console.error('Failed to load training runs:', err);
-    }
-  };
-
-  const loadRecipes = async () => {
-    if (!projectId) return;
-    try {
-      const data = await fetchAugmentationRecipes(projectId);
-      setRecipes(data);
-    } catch (err) {
-      console.error('Failed to load augmentation recipes:', err);
-    }
-  };
+  const [demoMode, setDemoMode] = useState(false);
 
   useEffect(() => {
-    loadRuns();
-    loadRecipes();
-    fetchTrainingPresets().then(setPresets).catch(() => {});
+    setSelectedRunId(undefined);
+    setRuns([]);
+    setRecipes([]);
+    setSelectedRecipeId('');
+    setSelectedVersion(null);
+    setLoadError('');
+    setConfigurationError('');
+    setLaunchError('');
+    setCancelError('');
   }, [projectId]);
 
-  // Subscribe to live WebSocket metrics when a run is active
   useEffect(() => {
-    if (!selectedRun?.id) return;
+    if (!projectId) return;
 
-    // Initialize metrics with existing history if available
-    setActiveMetrics(selectedRun.metrics_history || []);
-
-    const unsubscribe = subscribeToTrainingMetrics(
-      selectedRun.id,
-      (metricPoint) => {
-        setActiveMetrics((prev) => {
-          if (prev.some((m) => m.epoch === metricPoint.epoch)) {
-            return prev.map((m) => (m.epoch === metricPoint.epoch ? metricPoint : m));
-          }
-          return [...prev, metricPoint];
-        });
-      },
-      (newStatus) => {
-        setSelectedRun((prev) => (prev ? { ...prev, status: newStatus as any } : null));
+    let active = true;
+    setConfigurationError('');
+    void Promise.allSettled([fetchAugmentationRecipes(projectId), fetchTrainingPresets()]).then(([recipeResult, presetResult]) => {
+      if (!active) return;
+      if (recipeResult.status === 'fulfilled') setRecipes(recipeResult.value);
+      if (presetResult.status === 'fulfilled') setPresets(presetResult.value);
+      if (recipeResult.status === 'rejected' || presetResult.status === 'rejected') {
+        setConfigurationError('Some recipes or presets are unavailable. Refresh jobs to try again.');
       }
+    });
+    return () => { active = false; };
+  }, [projectId, refresh]);
+
+  useEffect(() => {
+    if (!projectId) return;
+    let active = true;
+    const load = async () => {
+      try {
+        const data = await fetchTrainingRuns(projectId);
+        if (!active) return;
+        setLoadError('');
+        setRuns((current) => data.map((run) => {
+          if (run.id !== activeRunId || connection !== 'live') return run;
+          // The selected job is updated by its ordered event stream.
+          return current.find((row) => row.id === run.id) ?? run;
+        }));
+      } catch (cause) {
+        if (active) setLoadError(cause instanceof Error ? cause.message : 'Could not load training jobs. Retrying…');
+      }
+    };
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      await load();
+      if (active) timer = setTimeout(poll, 2000);
+    };
+    void poll();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [projectId, activeRunId, connection, refresh]);
+
+  useEffect(() => {
+    if (!activeRunId) return;
+    setCancelError('');
+    const updateRun = (update: (run: TrainingRun) => TrainingRun) => {
+      setRuns((current) => current.map((run) => run.id === activeRunId ? update(run) : run));
+    };
+    return subscribeToTrainingMetrics(
+      activeRunId,
+      (point) => updateRun((run) => ({
+        ...run,
+        metrics_history: [...run.metrics_history.filter((metric) => metric.epoch !== point.epoch), point]
+          .sort((left, right) => left.epoch - right.epoch),
+      })),
+      (status, details) => updateRun((run) => ({
+        ...run,
+        status,
+        attempt: details?.attempt ?? run.attempt,
+        error_message: details?.error ?? undefined,
+        checkpoint_path: details?.checkpoint_path ?? undefined,
+        metrics_history: details?.metrics_history ?? (details?.reset_metrics ? [] : run.metrics_history),
+      })),
+      setConnection,
     );
-    return () => unsubscribe();
-  }, [selectedRun?.id]);
-
-
-
+  }, [activeRunId, streamRetry]);
 
   const handleLaunchRun = async () => {
-    console.log('[DEBUG] handleLaunchRun clicked! projectId:', projectId, 'isConfigValid:', isConfigValid, 'runName:', runName);
-    if (!projectId || !isConfigValid || !runName.trim()) {
-      console.warn('[DEBUG] handleLaunchRun returning early! Validation check failed.');
+    if (!projectId || !isConfigValid || !runName.trim() || isSubmitting) {
       return;
     }
     setIsSubmitting(true);
+    setLaunchError('');
     try {
-      console.log('[DEBUG] Calling createTrainingRun API...');
       const newRun = await createTrainingRun(projectId, {
         name: runName,
         model_variant: modelVariant,
         augmentation_recipe_id: selectedRecipeId || undefined,
         dataset_version_id: selectedVersion?.id || undefined,
         config_yaml: configYaml,
+        demo_mode: demoMode,
       });
 
-      console.log('[DEBUG] newRun created:', newRun);
       setRuns((prev) => [newRun, ...prev]);
-      setSelectedRun(newRun);
-      setActiveMetrics([]);
+      setSelectedRunId(newRun.id);
       setRunName(`yolov8n-run-${runs.length + 2}`);
-    } catch (err: any) {
-      console.error('[DEBUG] createTrainingRun error:', err);
-      alert(err.message || 'Failed to launch training run');
+    } catch (cause) {
+      setLaunchError(cause instanceof Error ? cause.message : 'Could not launch the training run.');
     } finally {
       setIsSubmitting(false);
     }
@@ -135,15 +168,22 @@ export const TrainingConsoleView: React.FC<TrainingConsoleViewProps> = ({ projec
 
 
   const handleCancelRun = async () => {
-    if (!selectedRun) return;
+    if (!selectedRun || cancelPending) return;
+    setCancelPending(true);
+    setCancelError('');
+    const id = selectedRun.id;
     try {
-      await cancelTrainingRun(selectedRun.id);
-      setSelectedRun({ ...selectedRun, status: 'cancelled' });
-      loadRuns();
-    } catch (err: any) {
-      alert(err.message || 'Failed to cancel training run');
+      const result = await cancelTrainingRun(id);
+      setRuns((current) => current.map((run) => run.id === id ? { ...run, status: result.status } : run));
+      setRefresh((value) => value + 1);
+    } catch (cause) {
+      setCancelError(cause instanceof Error ? cause.message : 'Could not cancel the job. Try again.');
+    } finally {
+      setCancelPending(false);
     }
   };
+
+  const activeJob = selectedRun?.status === 'queued' || selectedRun?.status === 'running';
 
   const renderStatusBadge = (status: string) => {
     switch (status) {
@@ -155,7 +195,7 @@ export const TrainingConsoleView: React.FC<TrainingConsoleViewProps> = ({ projec
         );
       case 'running':
         return (
-          <span className="flex items-center gap-1 text-[11px] font-semibold text-blue-400 bg-blue-500/10 border border-blue-500/30 px-2 py-0.5 rounded animate-pulse" data-testid="status-running">
+          <span className="flex items-center gap-1 text-[11px] font-semibold text-brand-400 bg-brand-500/10 border border-brand-500/30 px-2 py-0.5 rounded" data-testid="status-running">
             <RefreshCw className="h-3 w-3 animate-spin" /> Running
           </span>
         );
@@ -183,30 +223,22 @@ export const TrainingConsoleView: React.FC<TrainingConsoleViewProps> = ({ projec
   };
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto">
-      {/* Header */}
-      <div className="flex justify-between items-center">
-        <div>
-          <h2 className="text-xl font-bold text-slate-100 flex items-center gap-2">
-            <Cpu className="h-5 w-5 text-blue-400" /> Training Console (YOLO Detection)
-          </h2>
-          <p className="text-xs text-slate-400 mt-1">
-            Configure YAML hyperparameters, launch background Ultralytics jobs, and monitor live epoch metrics.
-          </p>
-        </div>
-      </div>
+    <div className="workspace-page">
+      <WorkspaceHeading title="Training" description="Configure a YOLO detection run and follow its loss and validation metrics by epoch." />
 
-      {/* Main Grid */}
-      <div className="grid grid-cols-12 gap-6">
-        {/* Left Column: Launch Configuration */}
-        <div className="col-span-5 p-4 bg-slate-900/70 border border-slate-800 rounded-xl space-y-4 flex flex-col justify-between">
+      <div className="training-grid">
+        <section className="panel space-y-4">
           <div className="space-y-4">
-            <h3 className="text-xs font-bold text-slate-200 uppercase tracking-wider">Configure Training Run</h3>
+            <h2 className="panel-title">Run configuration</h2>
+            {configurationError && <p role="status" className="text-xs text-amber-300">{configurationError}</p>}
+            {launchError && <p role="alert" className="text-xs text-rose-300">{launchError}</p>}
 
             <div className="space-y-3">
               <div>
-                <label className="text-xs font-semibold text-slate-300">Run Name</label>
+                <label className="text-xs font-semibold text-slate-300" htmlFor="training-run-name">Run Name</label>
                 <Input
+                  id="training-run-name"
+                  maxLength={100}
                   data-testid="input-run-name"
                   value={runName}
                   onChange={(e) => setRunName(e.target.value)}
@@ -222,7 +254,7 @@ export const TrainingConsoleView: React.FC<TrainingConsoleViewProps> = ({ projec
                     data-testid="select-model-variant"
                     value={modelVariant}
                     onChange={(e) => setModelVariant(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 text-slate-200 text-xs h-8 rounded-md px-2 mt-1 focus:outline-none focus:border-blue-500"
+                    className="w-full bg-slate-950 border border-slate-800 text-slate-200 text-xs h-8 rounded-md px-2 mt-1 focus:outline-none focus:border-brand-500"
                   >
                     <option value="yolov8n.pt">YOLOv8 Nano (yolov8n.pt)</option>
                     <option value="yolov8s.pt">YOLOv8 Small (yolov8s.pt)</option>
@@ -236,7 +268,7 @@ export const TrainingConsoleView: React.FC<TrainingConsoleViewProps> = ({ projec
                     data-testid="select-recipe-id"
                     value={selectedRecipeId}
                     onChange={(e) => setSelectedRecipeId(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 text-slate-200 text-xs h-8 rounded-md px-2 mt-1 focus:outline-none focus:border-blue-500"
+                    className="w-full bg-slate-950 border border-slate-800 text-slate-200 text-xs h-8 rounded-md px-2 mt-1 focus:outline-none focus:border-brand-500"
                   >
                     <option value="">None (Standard Pipeline)</option>
                     {recipes.map((r) => (
@@ -258,38 +290,41 @@ export const TrainingConsoleView: React.FC<TrainingConsoleViewProps> = ({ projec
                 <div className="flex flex-wrap gap-1.5">
                   {presets.map((p) => (
                     <button key={p.name} onClick={() => setConfigYaml(p.yaml)}
-                      className="text-[10px] px-2 py-1 rounded border border-slate-700 bg-slate-950 text-slate-300 hover:border-blue-500">
+                      className="text-[11px] px-2 py-1 rounded border border-slate-700 bg-slate-950 text-slate-300 hover:border-brand-500">
                       Preset: {p.name}
                     </button>
                   ))}
                 </div>
               )}
 
-              <DatasetVersions projectId={projectId} onSelect={setSelectedVersion} />
+              <DatasetVersions projectId={projectId} onSelect={setSelectedVersion} onOpenImage={onOpenDatasetImage} />
             </div>
           </div>
 
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={demoMode} onChange={(event) => setDemoMode(event.target.checked)} />
+            Demo training with simulated metrics
+          </label>
           <Button
             data-testid="btn-launch-training"
             size="sm"
             onClick={handleLaunchRun}
             disabled={isSubmitting || !isConfigValid || !runName.trim()}
-            className="w-full bg-blue-600 hover:bg-blue-500 text-white font-medium text-xs shadow-sm shadow-blue-500/20 py-2"
+            className="w-full bg-brand-600 hover:bg-brand-500 text-primary-foreground font-medium text-xs py-2"
           >
-            <PlayCircle className="h-4 w-4 mr-1.5" /> Launch Background Training Job
+            <PlayCircle className="h-4 w-4 mr-1.5" /> {demoMode ? "Launch demo training" : "Launch background training job"}
           </Button>
-        </div>
+        </section>
 
-        {/* Right Column: Active Run Dashboard & History */}
-        <div className="col-span-7 space-y-6">
-          {/* Active / Selected Run Overview Header */}
-          <div className="p-4 bg-slate-900/70 border border-slate-800 rounded-xl space-y-4">
-            <div className="flex justify-between items-center pb-3 border-b border-slate-800">
+        <div className="min-w-0 space-y-5">
+          <section className="panel space-y-4">
+            <div className="flex flex-wrap justify-between items-center gap-3 pb-3 border-b border-slate-800">
               <div>
-                <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
-                  {selectedRun ? selectedRun.name : 'No Active Training Run'}
+                <h2 className="panel-title flex flex-wrap items-center gap-2">
+                  {selectedRun ? selectedRun.name : 'Training metrics'}
                   {selectedRun && renderStatusBadge(selectedRun.status)}
-                </h3>
+                  {selectedRun && executionLabel(selectedRun.execution_mode)}
+                </h2>
                 {selectedRun && (
                   <p className="text-[11px] font-mono text-slate-400 mt-0.5">
                     ID: {selectedRun.id} | Model: {selectedRun.model_variant}
@@ -297,66 +332,88 @@ export const TrainingConsoleView: React.FC<TrainingConsoleViewProps> = ({ projec
                 )}
               </div>
 
-              {selectedRun && (selectedRun.status === 'running' || selectedRun.status === 'queued') && (
+              {selectedRun && activeJob && (
                 <Button
                   data-testid="btn-cancel-training"
                   size="sm"
                   variant="outline"
                   onClick={handleCancelRun}
+                  disabled={cancelPending}
                   className="border-rose-500/40 text-rose-400 hover:bg-rose-500/10 text-xs h-7 px-2.5"
                 >
-                  <StopCircle className="h-3.5 w-3.5 mr-1" /> Cancel Job
+                  <StopCircle className="h-3.5 w-3.5 mr-1" /> {cancelPending ? 'Cancelling…' : 'Cancel Job'}
                 </Button>
               )}
             </div>
 
+            {activeJob && (
+              <p role="status" className="text-xs text-slate-300">
+                {connection === 'reconnecting' ? 'Reconnecting to training progress…'
+                  : connection === 'unavailable' ? 'Training progress stream is unavailable.'
+                  : connection === 'connecting' ? 'Connecting to training progress…'
+                  : 'Live training progress'}
+                {!!selectedRun?.attempt && ` · Attempt ${selectedRun.attempt}`}
+              </p>
+            )}
+            {activeJob && connection === 'unavailable' && (
+              <Button size="sm" variant="outline" onClick={() => setStreamRetry((previous) => previous + 1)}>Reconnect progress stream</Button>
+            )}
+            {!!selectedRun?.attempt && selectedRun.attempt > 1 && (
+              <p className="text-xs text-slate-400">This attempt started from epoch one using the saved inputs.</p>
+            )}
+            {cancelError && <p role="alert" className="text-sm text-rose-300">{cancelError}</p>}
+            {selectedRun?.error_message && <p role="alert" className="text-sm text-rose-300">{selectedRun.error_message}</p>}
+
             {/* Live Chart */}
             <LiveMetricChart
-              metrics={activeMetrics}
+              metrics={selectedRun?.metrics_history ?? []}
               status={selectedRun?.status || 'idle'}
             />
-          </div>
+          </section>
 
-          {/* Historical Runs Table */}
-          <div className="p-4 bg-slate-900/70 border border-slate-800 rounded-xl space-y-3">
-            <h3 className="text-xs font-bold text-slate-200 uppercase tracking-wider">Training History ({runs.length})</h3>
+          <section className="panel space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="panel-title">Training jobs <span className="text-xs text-slate-400">({runs.length})</span></h2>
+              <Button size="sm" variant="ghost" onClick={() => setRefresh((value) => value + 1)}>Refresh jobs</Button>
+            </div>
+            {loadError && <p role="status" className="text-xs text-amber-300">{loadError}</p>}
 
             {runs.length === 0 ? (
               <p className="text-xs text-slate-500 py-4 text-center">No previous training runs for this project.</p>
             ) : (
               <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
                 {runs.map((r) => (
-                  <div
+                  <button
+                    type="button"
                     key={r.id}
                     data-testid={`run-history-row-${r.id}`}
-                    onClick={() => {
-                      setSelectedRun(r);
-                      setActiveMetrics(r.metrics_history || []);
-                    }}
-                    className={`p-2.5 rounded-lg border flex items-center justify-between cursor-pointer transition-all ${
-                      selectedRun?.id === r.id
-                        ? 'bg-blue-600/10 border-blue-500/50'
-                        : 'bg-slate-900 border-slate-800/80 hover:border-slate-700'
+                    aria-pressed={selectedRun?.id === r.id}
+                    onClick={() => setSelectedRunId(r.id)}
+                    className={`flex w-full flex-wrap items-center justify-between gap-2 rounded-lg border p-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-brand-400 ${
+                      selectedRun?.id === r.id ? 'border-brand-500/50 bg-brand-600/10'
+                        : 'border-slate-800/80 bg-slate-900 hover:border-slate-700'
                     }`}
                   >
-                    <div>
-                      <span className="text-xs font-bold text-slate-200">{r.name}</span>
-                      <span className="text-[11px] text-slate-400 font-mono ml-2">({r.model_variant})</span>
-                    </div>
-
-                    <div className="flex items-center gap-3">
+                    <span>
+                      <span className="text-xs font-semibold text-slate-200">{r.name}</span>
+                      <span className="ml-2 font-mono text-[11px] text-slate-400">({r.model_variant})</span>
+                    </span>
+                    <span className="flex items-center gap-3">
                       {renderStatusBadge(r.status)}
-                      <span className="text-[10px] text-slate-500 font-mono">
-                        {new Date(r.created_at).toLocaleTimeString()}
-                      </span>
-                    </div>
-                  </div>
+                      {executionLabel(r.execution_mode)}
+                      <span className="font-mono text-[11px] text-slate-400">{new Date(r.created_at).toLocaleTimeString()}</span>
+                    </span>
+                  </button>
                 ))}
               </div>
             )}
-          </div>
+          </section>
         </div>
       </div>
     </div>
   );
 };
+
+function executionLabel(mode: TrainingRun['execution_mode']) {
+  return <span className="text-xs text-amber-300">{mode === 'demo' ? 'Demo · Simulated' : mode === 'real' ? 'Real run' : 'Unverified run'}</span>;
+}

@@ -130,3 +130,4 @@ class LocalEmbeddingService:
 
 # Singleton instance
 local_embedding_service = LocalEmbeddingService()
+

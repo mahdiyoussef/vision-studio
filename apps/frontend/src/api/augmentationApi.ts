@@ -1,4 +1,4 @@
-const API_BASE_URL = 'http://127.0.0.1:8000';
+import { apiFetch, readApiJson } from './apiClient';
 
 export interface TransformStep {
   name: string;
@@ -15,14 +15,16 @@ export interface AugmentationRecipe {
   updated_at: string;
 }
 
+interface PreviewAnnotation {
+  annotation_type: string;
+  bbox: { x: number; y: number; w: number; h: number };
+}
+
 export interface PreviewResponse {
   transformed_image_base64: string;
   original_image_base64?: string;
-  transformed_annotations: {
-    annotation_type: string;
-    bbox: { x: number; y: number; w: number; h: number };
-    coordinates: any;
-  }[];
+  original_annotations?: PreviewAnnotation[];
+  transformed_annotations: PreviewAnnotation[];
 }
 
 export async function createAugmentationRecipe(
@@ -30,43 +32,34 @@ export async function createAugmentationRecipe(
   name: string,
   pipelineSpec: TransformStep[]
 ): Promise<AugmentationRecipe> {
-  const response = await fetch(`${API_BASE_URL}/projects/${projectId}/augmentation-recipes`, {
+  const response = await apiFetch(`/projects/${projectId}/augmentation-recipes`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, pipeline_spec: pipelineSpec }),
   });
 
-  if (!response.ok) {
-    const err = await response.json().catch(() => ({ detail: 'Failed to save recipe' }));
-    throw new Error(err.detail || 'Failed to save recipe');
-  }
 
-  return response.json();
+  return readApiJson(response);
 }
 
 export async function fetchAugmentationRecipes(projectId: string): Promise<AugmentationRecipe[]> {
-  const response = await fetch(`${API_BASE_URL}/projects/${projectId}/augmentation-recipes`);
-  if (!response.ok) {
-    throw new Error('Failed to fetch recipes');
-  }
-  return response.json();
+  const response = await apiFetch(`/projects/${projectId}/augmentation-recipes`);
+  return readApiJson(response);
 }
 
 export async function previewAugmentation(
   pipelineSpec: TransformStep[],
   sampleBbox?: { x: number; y: number; w: number; h: number },
-  mediaId?: string
+  mediaId?: string,
+  signal?: AbortSignal,
 ): Promise<PreviewResponse> {
-  const response = await fetch(`${API_BASE_URL}/augmentation-recipes/preview`, {
+  const response = await apiFetch(`/augmentation-recipes/preview`, {
     method: 'POST',
+    signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ pipeline_spec: pipelineSpec, sample_bbox: sampleBbox, media_id: mediaId }),
   });
 
-  if (!response.ok) {
-    const err = await response.json().catch(() => ({ detail: 'Preview failed' }));
-    throw new Error(err.detail || 'Preview failed');
-  }
 
-  return response.json();
+  return readApiJson(response);
 }

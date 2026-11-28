@@ -1,12 +1,18 @@
-from typing import List, Optional
+import asyncio
+from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import func
+from sqlalchemy import func, or_
 
 from services.api.database import get_db
-from services.api.models import ModelVersion, Project, TrainingRun, EnsembleRecord, MediaAsset
+from services.api.models import DatasetVersion, ModelStageChange, ModelVersion, Project, TrainingRun, EnsembleRecord, MediaAsset
+from services.api.services.ml_execution import MLUnavailable, require_real_run
+from services.api.services.model_evaluation import artifacts_match, benchmark_response, evaluations_for_run
+from services.api.services.project_classes import lock_project
 from services.api.schemas import (
+    ModelCardResponse,
+    ModelStageChangeResponse,
     ModelVersionCreate,
     ModelVersionResponse,
     ModelStageUpdate,
@@ -47,7 +53,9 @@ async def register_model(project_id: str, body: ModelVersionCreate, db: AsyncSes
         raise HTTPException(status_code=400, detail="Training run belongs to a different project")
     if run.status != "completed":
         raise HTTPException(status_code=400, detail=f"Only completed runs can be registered (status={run.status})")
+    verified_artifact(run)
 
+    await lock_project(db, project_id)
     max_v = (await db.execute(select(func.max(ModelVersion.version)).where(ModelVersion.project_id == project_id))).scalar() or 0
     row = ModelVersion(
         project_id=project_id,
@@ -62,6 +70,13 @@ async def register_model(project_id: str, body: ModelVersionCreate, db: AsyncSes
     return ModelVersionResponse.model_validate(row)
 
 
+def verified_artifact(run):
+    try:
+        return require_real_run(run)
+    except MLUnavailable as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
 @router.get("/projects/{project_id}/models", response_model=List[ModelVersionResponse])
 async def list_models(project_id: str, db: AsyncSession = Depends(get_db)):
     res = await db.execute(select(ModelVersion).where(ModelVersion.project_id == project_id).order_by(ModelVersion.version.desc()))
@@ -69,33 +84,122 @@ async def list_models(project_id: str, db: AsyncSession = Depends(get_db)):
     return [ModelVersionResponse.model_validate(r) for r in rows]
 
 
+async def locked_model(db, model_id):
+    project_id = await db.scalar(select(ModelVersion.project_id).where(ModelVersion.id == model_id))
+    if project_id is None:
+        raise HTTPException(status_code=404, detail="Model not found")
+    await lock_project(db, project_id)
+    row = await db.get(ModelVersion, model_id, populate_existing=True)
+    if not row:
+        raise HTTPException(status_code=404, detail="Model not found")
+    return row
+
+
+async def require_evaluation(db, row):
+    run = await db.get(TrainingRun, row.training_run_id)
+    checkpoint = verified_artifact(run)
+    snapshot = await db.get(DatasetVersion, run.dataset_version_id) if run.dataset_version_id else None
+    if snapshot is not None and snapshot.project_id == row.project_id:
+        for _, evaluation in await evaluations_for_run(db, run.id):
+            if snapshot.sha256 == evaluation.dataset_sha256 and await asyncio.to_thread(artifacts_match, checkpoint, evaluation):
+                return evaluation.benchmark_id
+    raise HTTPException(
+        status_code=409, detail="Production requires a measured ONNX benchmark for the current checkpoint and frozen dataset.",
+    )
+
+
+def record_stage(db, model, stage, action, *, replaced=None, evaluation_id=None):
+    db.add(ModelStageChange(
+        model_id=model.id, from_stage=model.stage, to_stage=stage, action=action,
+        replaced_model_id=replaced, evaluation_id=evaluation_id,
+    ))
+    model.stage = stage
+
+
+async def activate_model(db, row, action):
+    evaluation_id = await require_evaluation(db, row)
+    previous = (await db.scalars(select(ModelVersion).where(
+        ModelVersion.project_id == row.project_id, ModelVersion.stage == "Production", ModelVersion.id != row.id,
+    ).order_by(ModelVersion.version.desc()))).all()
+    for model in previous:
+        record_stage(db, model, "Archived", "superseded")
+    record_stage(
+        db, row, "Production", action, replaced=previous[0].id if previous else None, evaluation_id=evaluation_id,
+    )
+
+
 @router.patch("/models/{model_id}/stage", response_model=ModelVersionResponse)
 async def update_model_stage(model_id: str, body: ModelStageUpdate, db: AsyncSession = Depends(get_db)):
     if body.stage not in VALID_STAGES:
-        raise HTTPException(status_code=400, detail=f"Invalid stage. Allowed: Staging, Production, Archived, null")
-    row = (await db.execute(select(ModelVersion).where(ModelVersion.id == model_id))).scalars().first()
-    if not row:
-        raise HTTPException(status_code=404, detail="Model not found")
+        raise HTTPException(status_code=400, detail="Invalid stage. Allowed values are Staging, Production, Archived, and null.")
+    row = await locked_model(db, model_id)
+    if row.stage == body.stage:
+        return ModelVersionResponse.model_validate(row)
     allowed = ALLOWED_TRANSITIONS.get(row.stage, set())
-    if body.stage not in allowed and body.stage != row.stage:
+    if body.stage not in allowed:
         raise HTTPException(
             status_code=400,
             detail=f"Invalid transition {row.stage} -> {body.stage}. Allowed: {sorted(allowed)}",
         )
-    # Single-Production invariant: promoting archives previous Production
     if body.stage == "Production":
-        prev_stmt = select(ModelVersion).where(
-            ModelVersion.project_id == row.project_id,
-            ModelVersion.stage == "Production",
-            ModelVersion.id != row.id,
-        )
-        prev_rows = (await db.execute(prev_stmt)).scalars().all()
-        for prev in prev_rows:
-            prev.stage = "Archived"
-    row.stage = body.stage
+        await activate_model(db, row, "promoted")
+    else:
+        record_stage(db, row, body.stage, "stage_changed")
     await db.commit()
     await db.refresh(row)
     return ModelVersionResponse.model_validate(row)
+
+
+async def rollback_target(db, row):
+    if row.stage != "Production":
+        return None
+    change = await db.scalar(select(ModelStageChange).where(
+        ModelStageChange.model_id == row.id, ModelStageChange.to_stage == "Production",
+    ).order_by(ModelStageChange.id.desc()).limit(1))
+    if change is None or not change.replaced_model_id:
+        return None
+    previous = await db.get(ModelVersion, change.replaced_model_id)
+    if previous and previous.project_id == row.project_id and previous.stage == "Archived":
+        return previous
+    return None
+
+
+@router.post("/models/{model_id}/rollback", response_model=ModelVersionResponse)
+async def rollback_model(model_id: str, db: AsyncSession = Depends(get_db)):
+    active = await locked_model(db, model_id)
+    previous = await rollback_target(db, active)
+    if previous is None:
+        raise HTTPException(status_code=409, detail="This Production model has no archived version available for rollback.")
+    await activate_model(db, previous, "rolled_back")
+    await db.commit()
+    await db.refresh(previous)
+    return ModelVersionResponse.model_validate(previous)
+
+
+@router.get("/models/{model_id}/card", response_model=ModelCardResponse)
+async def model_card(model_id: str, db: AsyncSession = Depends(get_db)):
+    model = await db.get(ModelVersion, model_id)
+    if model is None:
+        raise HTTPException(status_code=404, detail="Model not found")
+    run = await db.get(TrainingRun, model.training_run_id)
+    if run is None:
+        raise HTTPException(status_code=409, detail="The registered training run is unavailable.")
+    snapshot = await db.get(DatasetVersion, run.dataset_version_id) if run.dataset_version_id else None
+    evaluations = await evaluations_for_run(db, run.id)
+    result, evaluation = evaluations[0] if evaluations else (None, None)
+    history = (await db.scalars(select(ModelStageChange).where(or_(
+        ModelStageChange.model_id == model_id, ModelStageChange.replaced_model_id == model_id,
+    )).order_by(ModelStageChange.id.desc()))).all()
+    target = await rollback_target(db, model)
+    return ModelCardResponse(
+        model=ModelVersionResponse.model_validate(model), run_name=run.name,
+        dataset_sha256=snapshot.sha256 if snapshot else None,
+        checkpoint_sha256=evaluation.checkpoint_sha256 if evaluation else None,
+        artifact_sha256=evaluation.artifact_sha256 if evaluation else None,
+        evaluation=benchmark_response(result, evaluation) if evaluation else None,
+        history=[ModelStageChangeResponse.model_validate(change) for change in history],
+        rollback_model_id=target.id if target else None,
+    )
 
 
 @router.post("/projects/{project_id}/ensembles", response_model=EnsembleResponse, status_code=status.HTTP_201_CREATED)
@@ -135,16 +239,15 @@ async def infer_ensemble(ensemble_id: str, media_id: str, db: AsyncSession = Dep
     """Runs inference across all ensemble models and applies Weighted Box Fusion (WBF) (F7)."""
     import time
     from services.api.services.ensemble_service import weighted_box_fusion
-    from services.api.routers.inference import _resolve_checkpoint, _project_class_map
-    from services.api.services.inference_service import run_image_inference
+    from services.api.routers.inference import _resolve_checkpoint, _project_class_map, predict
 
     ens = (await db.execute(select(EnsembleRecord).where(EnsembleRecord.id == ensemble_id))).scalars().first()
     if not ens:
         raise HTTPException(status_code=404, detail="Ensemble not found")
 
     media = (await db.execute(select(MediaAsset).where(MediaAsset.id == media_id))).scalars().first()
-    if not media:
-        raise HTTPException(status_code=404, detail="Media not found")
+    if not media or media.project_id != ens.project_id:
+        raise HTTPException(status_code=404, detail="Media not found in the ensemble project")
 
     start_t = time.perf_counter()
     cmap, default_id = await _project_class_map(ens.project_id, db)
@@ -152,7 +255,7 @@ async def infer_ensemble(ensemble_id: str, media_id: str, db: AsyncSession = Dep
     model_preds: List[List[dict]] = []
     for mv_id in ens.model_version_ids:
         ckpt, _, _, _ = await _resolve_checkpoint(ens.project_id, mv_id, None, db)
-        dets, _ = run_image_inference(media.file_path, ckpt, cmap, default_id)
+        dets, _ = await predict(media.file_path, ckpt, cmap, default_id)
         model_preds.append(dets)
 
     # Weighted Box Fusion across all model detection sets

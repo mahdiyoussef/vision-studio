@@ -1,7 +1,6 @@
-import React from 'react';
-import { Project } from '@vision-studio/shared-types';
+import type { Project } from '@vision-studio/shared-types';
 import { ProjectCard } from './ProjectCard';
-import { FolderKanban } from 'lucide-react';
+import { Button } from './ui/button';
 
 interface ProjectGridProps {
   projects: Project[];
@@ -10,40 +9,28 @@ interface ProjectGridProps {
   onOpenCreateWizard: () => void;
 }
 
-export const ProjectGrid: React.FC<ProjectGridProps> = ({
-  projects,
-  onOpenProject,
-  onDeleteProject,
-  onOpenCreateWizard,
-}) => {
-  if (projects.length === 0) {
+export function ProjectGrid({ projects, onOpenProject, onDeleteProject, onOpenCreateWizard }: ProjectGridProps) {
+  if (!projects.length) {
     return (
-      <div className="glass-panel p-12 text-center flex flex-col items-center gap-3 border-dashed border-slate-800">
-        <FolderKanban className="h-12 w-12 text-slate-600" />
-        <h3 className="text-base font-semibold text-slate-200">No Projects Found</h3>
-        <p className="text-xs text-slate-400 max-w-md">
-          Get started by creating your first computer vision project. Define task type and class labels to begin labeling and training models.
-        </p>
-        <button
-          onClick={onOpenCreateWizard}
-          className="mt-2 text-xs px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-medium rounded-md transition-colors"
-        >
-          Create Project
-        </button>
-      </div>
+      <section className="panel space-y-3">
+        <h2 className="panel-title">No projects yet</h2>
+        <p className="text-sm text-slate-400">Create a project to import images and define labels.</p>
+        <Button onClick={onOpenCreateWizard}>Create Project</Button>
+      </section>
     );
   }
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-      {projects.map((project) => (
-        <ProjectCard
-          key={project.id}
-          project={project}
-          onOpen={onOpenProject}
-          onDelete={onDeleteProject}
-        />
-      ))}
-    </div>
+    <section aria-labelledby="project-list-heading">
+      <div className="project-list-heading">
+        <h2 id="project-list-heading">Project library</h2>
+        <span>{projects.length} {projects.length === 1 ? 'project' : 'projects'}</span>
+      </div>
+      <ul className="project-list">
+        {projects.map((project) => (
+          <ProjectCard key={project.id} project={project} onOpen={onOpenProject} onDelete={onDeleteProject} />
+        ))}
+      </ul>
+    </section>
   );
-};
+}

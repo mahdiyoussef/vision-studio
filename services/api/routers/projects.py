@@ -1,12 +1,18 @@
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 
 from services.api.database import get_db
-from services.api.models import User, Project, ProjectClass, MediaAsset
-from services.api.schemas import ProjectCreate, ProjectUpdate, ProjectResponse
+from services.api.models import Annotation, User, Project, ProjectClass
+from services.api.schemas import (
+    ClassRetirementApply, ClassRetirementPlan, ClassRetirementRequest,
+    ProjectClassRename, ProjectClassResponse, ProjectCreate, ProjectUpdate, ProjectResponse,
+)
+from services.api.services.project_classes import apply_retirement, lock_project, plan_retirement, rename_class
 
 router = APIRouter(prefix="/projects", tags=["Projects"])
 
@@ -28,12 +34,6 @@ async def create_project(
     project_in: ProjectCreate,
     db: AsyncSession = Depends(get_db)
 ):
-    if not project_in.classes or len(project_in.classes) == 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="A project must have at least one class defined."
-        )
-
     user = await get_default_user(db)
 
     # Check for duplicate project name for this user
@@ -53,16 +53,16 @@ async def create_project(
         description=project_in.description
     )
     db.add(project)
-    await db.commit()
-    await db.refresh(project)
-
-    # Add Classes
-    classes = [
-        ProjectClass(project_id=project.id, name=c.name, color=c.color)
-        for c in project_in.classes
-    ]
-    db.add_all(classes)
-    await db.commit()
+    try:
+        await db.flush()
+        db.add_all([
+            ProjectClass(project_id=project.id, name=label.name, color=label.color)
+            for label in project_in.classes
+        ])
+        await db.commit()
+    except IntegrityError as error:
+        await db.rollback()
+        raise HTTPException(409, "The project changed while it was being created. Refresh and try again.") from error
     await db.refresh(project)
 
     return ProjectResponse(
@@ -137,51 +137,51 @@ async def update_project(
     project_in: ProjectUpdate,
     db: AsyncSession = Depends(get_db)
 ):
-    stmt = (
-        select(Project)
-        .where(Project.id == project_id)
-        .options(selectinload(Project.classes), selectinload(Project.media_assets))
-    )
-    result = await db.execute(stmt)
-    project = result.scalars().first()
-    if not project:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
+    try:
+        await lock_project(db, project_id)
+        stmt = (
+            select(Project)
+            .where(Project.id == project_id)
+            .options(selectinload(Project.classes), selectinload(Project.media_assets))
+            .execution_options(populate_existing=True)
+        )
+        project = (await db.execute(stmt)).scalar_one()
 
-    if project_in.name is not None:
-        project.name = project_in.name
-    if project_in.description is not None:
-        project.description = project_in.description
+        if project_in.classes is not None:
+            incoming = {item.name.strip().casefold(): item for item in project_in.classes}
+            if not incoming or "" in incoming or len(incoming) != len(project_in.classes):
+                raise HTTPException(400, "Provide at least one label with a unique, non-empty name.")
+            previous = {row.name.casefold(): row for row in project.classes}
+            removed = [row for row in project.classes if row.name.casefold() not in incoming]
+            if removed and project.media_assets and not project_in.force:
+                raise HTTPException(400, "Removing labels from a project with media requires force=true.")
+            if removed and await db.scalar(
+                select(func.count(Annotation.id)).where(Annotation.project_class_id.in_([row.id for row in removed]))
+            ):
+                raise HTTPException(409, "Preview a merge to move annotations before retiring an in-use label.")
+            for row in removed:
+                await db.delete(row)
+            for name, item in incoming.items():
+                if name in previous:
+                    previous[name].name = item.name.strip()
+                    previous[name].color = item.color
+                else:
+                    db.add(ProjectClass(project_id=project.id, name=item.name.strip(), color=item.color))
 
-    if project_in.classes is not None:
-        if len(project_in.classes) == 0:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="A project must have at least one class."
-            )
-
-        existing_class_names = {c.name for c in project.classes}
-        new_class_names = {c.name for c in project_in.classes}
-        removed_class_names = existing_class_names - new_class_names
-
-        # Check if project has media assets and class removal requires force flag
-        if removed_class_names and len(project.media_assets) > 0 and not project_in.force:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Removing classes {list(removed_class_names)} from a project with existing media assets requires force=true flag."
-            )
-
-        # Update classes: clear old and add new
-        for old_cls in project.classes:
-            await db.delete(old_cls)
-
-        new_classes = [
-            ProjectClass(project_id=project.id, name=c.name, color=c.color)
-            for c in project_in.classes
-        ]
-        db.add_all(new_classes)
-
-    await db.commit()
-    await db.refresh(project)
+        if project_in.name is not None:
+            if not project_in.name.strip():
+                raise HTTPException(422, "Enter a project name.")
+            project.name = project_in.name.strip()
+        if project_in.description is not None:
+            project.description = project_in.description
+        await db.commit()
+        await db.refresh(project)
+    except IntegrityError as error:
+        await db.rollback()
+        raise HTTPException(409, "This project name is already in use.") from error
+    except HTTPException:
+        await db.rollback()
+        raise
 
     return ProjectResponse(
         id=project.id,
@@ -194,6 +194,31 @@ async def update_project(
         created_at=project.created_at,
         updated_at=project.updated_at
     )
+
+
+@router.patch("/{project_id}/classes/{class_id}", response_model=ProjectClassResponse)
+async def rename_project_class(project_id: str, class_id: str, body: ProjectClassRename, db: AsyncSession = Depends(get_db)):
+    try:
+        return await rename_class(db, project_id, class_id, body.name)
+    except HTTPException:
+        await db.rollback()
+        raise
+
+
+@router.post("/{project_id}/classes/{class_id}/retirement-preview", response_model=ClassRetirementPlan)
+async def preview_project_class_retirement(
+    project_id: str, class_id: str, body: ClassRetirementRequest, db: AsyncSession = Depends(get_db),
+):
+    return await plan_retirement(db, project_id, class_id, body.destination_id)
+
+
+@router.post("/{project_id}/classes/{class_id}/retire", response_model=ClassRetirementPlan)
+async def retire_project_class(project_id: str, class_id: str, body: ClassRetirementApply, db: AsyncSession = Depends(get_db)):
+    try:
+        return await apply_retirement(db, project_id, class_id, body.destination_id, body.revision)
+    except HTTPException:
+        await db.rollback()
+        raise
 
 
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)

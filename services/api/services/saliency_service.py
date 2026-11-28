@@ -76,3 +76,4 @@ class GradCAMService:
             "base64_overlay": f"data:image/png;base64,{base64_str}",
             "heatmap_url": f"/storage/heatmaps/{os.path.basename(image_path)}_cam.png",
         }
+

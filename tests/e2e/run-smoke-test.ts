@@ -59,8 +59,8 @@ async function runSmokeTest() {
     await page.goto('http://127.0.0.1:5173');
 
     // Wait for text and health indicator
-    await page.waitForSelector('text=CV Studio', { timeout: 10000 });
-    console.log('[E2E Smoke Test] Verified brand header "CV Studio".');
+    await page.waitForSelector('text=Vision Studio', { timeout: 10000 });
+    console.log('[E2E Smoke Test] Verified brand header "Vision Studio".');
 
     await page.waitForSelector('[data-testid="health-indicator"]', { timeout: 10000 });
     const statusText = await page.textContent('[data-testid="status-text"]');

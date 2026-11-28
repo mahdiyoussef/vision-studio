@@ -1,331 +1,436 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { Stage, Layer, Rect, Circle, Line, Image as KonvaImage } from 'react-konva';
-import { ProjectClass } from '@vision-studio/shared-types';
+import { useEffect, useId, useRef, useState, type PointerEvent } from 'react';
+import { Stage, Layer, Group, Rect, Circle, Line, Image as KonvaImage } from 'react-konva';
+import type Konva from 'konva';
+import type { ProjectClass } from '@vision-studio/shared-types';
+import { Button } from '@/components/ui/button';
+import {
+  annotationPoints, clampCircleEdge, clampImagePoint, nearestEdgePoint, shapeGeometry, shapeTools, translateShape,
+  type CanvasAnnotation, type Point, type Shape,
+} from './annotationGeometry';
+import type { KeyboardOverlay } from './KeyboardAnnotationPanel';
 
-export interface CanvasAnnotation {
-  id: string;
-  project_class_id: string;
-  annotation_type: 'box' | 'polygon';
-  coordinates: any;
-  bbox: { x: number; y: number; w: number; h: number };
-  area: number;
-}
+export type { CanvasAnnotation } from './annotationGeometry';
+export type AnnotationTool = Shape | 'select' | 'pan';
 
-interface AnnotationCanvasProps {
+interface Props {
   imageUrl: string;
   classes: ProjectClass[];
   activeClassId: string;
-  activeTool: 'select' | 'box' | 'polygon';
+  activeTool: AnnotationTool;
   annotations: CanvasAnnotation[];
   onAnnotationsChange: (annotations: CanvasAnnotation[]) => void;
-  onUndoChange?: (canUndo: boolean, canRedo: boolean) => void;
+  onPointerDraftChange?: (draft: boolean) => void;
+  keyboardOverlay?: KeyboardOverlay | null;
+  disabled?: boolean;
 }
 
-export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
-  imageUrl,
-  classes,
-  activeClassId,
-  activeTool,
-  annotations,
-  onAnnotationsChange,
-  onUndoChange,
-}) => {
-  const [imageObj, setImageObj] = useState<HTMLImageElement | null>(null);
-  const [scale, setScale] = useState<number>(1);
-  const [position, setPosition] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+type Drag = ({ kind: 'pan'; start: Point; origin: Point } |
+  { kind: 'draw'; start: Point; shape: 'box' | 'circle' | 'line' } |
+  { kind: 'move'; start: Point; annotation: CanvasAnnotation } |
+  { kind: 'vertex'; index: number; annotation: CanvasAnnotation }) & { screenStart: Point };
 
-  // Drawing state
-  const [isDrawingBox, setIsDrawingBox] = useState(false);
-  const [boxStart, setBoxStart] = useState<{ x: number; y: number } | null>(null);
-  const [currentBox, setCurrentBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+const dist = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
-  // Polygon state
-  const [polyPoints, setPolyPoints] = useState<number[]>([]);
+function VisiblePath({ points, stroke, closed, fill, id, dashed = false, draft = false, selected = false, hitWidth }: {
+  points: number[]; stroke: string; closed?: boolean; fill?: string; id?: string;
+  dashed?: boolean; draft?: boolean; selected?: boolean; hitWidth?: number;
+}) {
+  const width = selected ? 3.5 : 2.5;
+  const line = { points, closed, lineCap: 'round' as const, lineJoin: 'round' as const, strokeScaleEnabled: false,
+    dash: dashed ? [7, 5] : undefined };
+  return <>
+    <Line {...line} stroke="#111110" strokeWidth={width + (draft ? 5 : 7)} listening={false} />
+    {!draft && <Line {...line} stroke="#fff8ef" strokeWidth={width + 4} listening={false} />}
+    <Line {...line} id={id} stroke={draft ? '#fff8ef' : stroke} strokeWidth={width} fill={fill}
+      hitStrokeWidth={hitWidth} listening={Boolean(id)} />
+  </>;
+}
 
-  // Selection
+function DraftVertex({ point: [x, y], scale, closes }: { point: Point; scale: number; closes?: boolean }) {
+  return <Circle x={x} y={y} radius={(closes ? 6 : 4) / scale} stroke="#111110"
+    strokeWidth={2.5} strokeScaleEnabled={false} fill={closes ? '#a2c5a9' : '#fff8ef'} listening={false} />;
+}
+
+function ShapeMark({ annotation, stroke, scale, selected = false, draft = false }: {
+  annotation: Pick<CanvasAnnotation, 'annotation_type' | 'coordinates' | 'bbox'> & { id?: string };
+  stroke: string; scale: number; selected?: boolean; draft?: boolean;
+}) {
+  const { x, y, w, h } = annotation.bbox;
+  const base = {
+    id: annotation.id, stroke, strokeWidth: selected ? 3 : 2, strokeScaleEnabled: false,
+    dash: draft ? [5, 4] : undefined, listening: !draft,
+  };
+  const fill = draft ? undefined : `${stroke}25`;
+  const points = (annotation.coordinates.points ?? []).map((point) => Array.isArray(point) ? point : [point.x, point.y]).flat();
+  if (annotation.annotation_type === 'box') return <Rect x={x} y={y} width={w} height={h} fill={fill} {...base} />;
+  if (annotation.annotation_type === 'circle') return <Circle x={x + w / 2} y={y + h / 2} radius={w / 2} fill={fill} {...base} />;
+  if (annotation.annotation_type === 'point') return <Circle x={x} y={y} radius={4 / scale} fill={stroke} {...base} />;
+  return <VisiblePath points={points} closed={annotation.annotation_type === 'polygon'}
+    fill={annotation.annotation_type === 'polygon' ? fill : undefined}
+    id={annotation.id} hitWidth={12 / scale} stroke={stroke} selected={selected} draft={draft} />;
+}
+
+export function AnnotationCanvas({
+  imageUrl, classes, activeClassId, activeTool, annotations, onAnnotationsChange, onPointerDraftChange, keyboardOverlay, disabled,
+}: Props) {
+  const container = useRef<HTMLDivElement>(null);
+  const stage = useRef<Konva.Stage>(null);
+  const drag = useRef<Drag | null>(null);
+  const helpId = useId();
+  const [viewport, setViewport] = useState({ width: 1000, height: 700 });
+  const [image, setImage] = useState<HTMLImageElement | null>(null);
+  const [imageError, setImageError] = useState(false);
+  const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
+  const [points, setPoints] = useState<Point[]>([]);
+  const [hover, setHover] = useState<Point | null>(null);
+  const [scratch, setScratch] = useState<{ shape: Shape; points: Point[]; id?: string } | null>(null);
+  const [panning, setPanning] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedVertex, setSelectedVertex] = useState<number | null>(null);
+  const [notice, setNotice] = useState('');
 
-  // Undo/Redo history stack
-  const [history, setHistory] = useState<CanvasAnnotation[][]>([annotations]);
-  const [historyIndex, setHistoryIndex] = useState<number>(0);
+  const { scale } = view;
+  const openShape = activeTool === 'polygon' || activeTool === 'polyline' ? activeTool : null;
+  const lineStart = activeTool === 'line' ? points[0] : undefined;
+  const pending = points.length > 0 || scratch !== null;
+  const selected = activeTool === 'select' ? annotations.find(({ id }) => id === selectedId) : undefined;
+  const stroke = (label: string) => classes.find(({ id }) => id === label)?.color ?? '#efb46c';
+  const geometry = scratch && shapeGeometry(scratch.shape, scratch.points, image ?? undefined);
+  const visibleAnnotations = annotations.map((annotation) => scratch?.id === annotation.id && geometry
+    ? { ...annotation, ...geometry } : annotation);
+  const visibleSelection = selected && visibleAnnotations.find(({ id }) => id === selected.id);
+  const keyboardGeometry = keyboardOverlay && shapeGeometry(keyboardOverlay.shape, keyboardOverlay.points, image ?? undefined);
 
-  // Load Image
   useEffect(() => {
-    const img = new Image();
-    img.src = imageUrl;
-    img.crossOrigin = 'Anonymous';
-    img.onload = () => setImageObj(img);
+    if (!container.current || !window.ResizeObserver) return;
+    const observer = new ResizeObserver(([{ contentRect: { width, height } }]) => {
+      if (width && height) setViewport({ width, height });
+    });
+    observer.observe(container.current);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const next = new Image();
+    setImage(null);
+    setImageError(false);
+    next.onload = () => setImage(next);
+    next.onerror = () => setImageError(true);
+    next.src = imageUrl;
+    return () => { next.onload = next.onerror = null; };
   }, [imageUrl]);
 
-  // Push new history state
-  const pushHistory = useCallback(
-    (newAnns: CanvasAnnotation[]) => {
-      const nextHistory = history.slice(0, historyIndex + 1);
-      nextHistory.push(newAnns);
-      if (nextHistory.length > 25) nextHistory.shift();
-      setHistory(nextHistory);
-      setHistoryIndex(nextHistory.length - 1);
-      onAnnotationsChange(newAnns);
-    },
-    [history, historyIndex, onAnnotationsChange]
-  );
-
-  // Sync external undo status
-  useEffect(() => {
-    onUndoChange?.(historyIndex > 0, historyIndex < history.length - 1);
-  }, [historyIndex, history.length, onUndoChange]);
-
-  const handleUndo = useCallback(() => {
-    if (historyIndex > 0) {
-      const prev = history[historyIndex - 1];
-      setHistoryIndex(historyIndex - 1);
-      onAnnotationsChange(prev);
-    }
-  }, [historyIndex, history, onAnnotationsChange]);
-
-  const handleRedo = useCallback(() => {
-    if (historyIndex < history.length - 1) {
-      const next = history[historyIndex + 1];
-      setHistoryIndex(historyIndex + 1);
-      onAnnotationsChange(next);
-    }
-  }, [historyIndex, history, onAnnotationsChange]);
-
-  // Keyboard events (Del, Ctrl+Z, Ctrl+Y)
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-        if (e.shiftKey) {
-          handleRedo();
-        } else {
-          handleUndo();
-        }
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
-        handleRedo();
-      } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedId) {
-          const filtered = annotations.filter((a) => a.id !== selectedId);
-          setSelectedId(null);
-          pushHistory(filtered);
-        }
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedId, annotations, handleUndo, handleRedo, pushHistory]);
-
-  const getClassColor = (classId: string) => {
-    const cls = classes.find((c) => c.id === classId);
-    return cls?.color || '#3B82F6';
+  const fit = () => {
+    if (!image) return;
+    const factor = Math.min(viewport.width / image.width, viewport.height / image.height, 1);
+    setView({ scale: factor, x: (viewport.width - image.width * factor) / 2, y: (viewport.height - image.height * factor) / 2 });
   };
 
-  // Mouse wheel zoom
-  const handleWheel = (e: any) => {
-    e.evt.preventDefault();
-    const scaleBy = 1.05;
-    const stage = e.target.getStage();
-    const oldScale = stage.scaleX();
+  // Showing shape actions can change the height below the image. Keep the
+  // current view anchored while a shape is being drawn or selected.
+  useEffect(fit, [image, viewport.width]);
+  useEffect(() => {
+    setPoints([]);
+    setHover(null);
+    setScratch(null);
+    setNotice('');
+    drag.current = null;
+    setPanning(false);
+    setSelectedVertex(null);
+  }, [activeTool, disabled, imageUrl]);
+  useEffect(() => { onPointerDraftChange?.(pending); }, [onPointerDraftChange, pending]);
+  useEffect(() => () => onPointerDraftChange?.(false), [onPointerDraftChange]);
 
-    const pointer = stage.getPointerPosition();
-    const mousePointTo = {
-      x: (pointer.x - stage.x()) / oldScale,
-      y: (pointer.y - stage.y()) / oldScale,
-    };
+  function commit(shape: Shape, vertices: Point[], original?: CanvasAnnotation) {
+    if (!image || disabled) return false;
+    const next = shapeGeometry(shape, vertices, image);
+    const label = original?.project_class_id ?? activeClassId;
+    if (!next || !label) {
+      setNotice(!label ? 'Choose a class before drawing.' :
+        shape === 'polygon' ? 'Use at least three distinct vertices without crossed edges.' : 'That shape needs distinct points inside the image.');
+      return false;
+    }
+    onAnnotationsChange(original
+      ? annotations.map((item) => item.id === original.id ? { ...item, ...next } : item)
+      : [...annotations, { ...next, id: crypto.randomUUID(), annotation_type: shape, project_class_id: label }]);
+    setNotice('');
+    return true;
+  }
 
-    const newScale = e.evt.deltaY < 0 ? oldScale * scaleBy : oldScale / scaleBy;
-    setScale(newScale);
-    setPosition({
-      x: pointer.x - mousePointTo.x * newScale,
-      y: pointer.y - mousePointTo.y * newScale,
+  function finish() {
+    if (openShape && commit(openShape, points)) {
+      setPoints([]);
+      setHover(null);
+    }
+  }
+
+  function cancel() {
+    drag.current = null;
+    setPanning(false);
+    setPoints([]);
+    setHover(null);
+    setScratch(null);
+    setNotice('');
+  }
+
+  function localPoint(event: { clientX: number; clientY: number }): Point {
+    const box = container.current!.getBoundingClientRect();
+    return [event.clientX - box.left, event.clientY - box.top];
+  }
+
+  const imagePoint = ([x, y]: Point): Point => [(x - view.x) / scale, (y - view.y) / scale];
+
+  function zoom(factor: number, [x, y]: Point) {
+    setView((previous) => {
+      const next = Math.max(.01, Math.min(16, previous.scale * factor));
+      return { scale: next, x: x - (x - previous.x) * next / previous.scale, y: y - (y - previous.y) * next / previous.scale };
     });
-  };
+  }
 
-  // Mouse Handlers for Box & Polygon Drawing
-  const handleMouseDown = (e: any) => {
-    if (activeTool === 'select') {
-      const clickedOnEmpty = e.target === e.target.getStage() || e.target.name() === 'background-img';
-      if (clickedOnEmpty) {
-        setSelectedId(null);
-      }
+  function startGesture(event: PointerEvent<HTMLDivElement>) {
+    if (!image || !event.isPrimary || (event.button !== 0 && event.button !== 1)) return;
+    const local = localPoint(event);
+    const point = imagePoint(local);
+    container.current?.focus({ preventScroll: true });
+    if (event.button === 1 || activeTool === 'pan') {
+      event.preventDefault();
+      drag.current = { kind: 'pan', start: local, origin: [view.x, view.y], screenStart: local };
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setPanning(true);
       return;
     }
-
-    const stage = e.target.getStage();
-    const point = stage.getRelativePointerPosition();
-
-    if (activeTool === 'box') {
-      setIsDrawingBox(true);
-      setBoxStart(point);
-      setCurrentBox({ x: point.x, y: point.y, w: 0, h: 0 });
-    } else if (activeTool === 'polygon') {
-      // Check if near first vertex to close loop
-      if (polyPoints.length >= 6) {
-        const firstX = polyPoints[0];
-        const firstY = polyPoints[1];
-        const dist = Math.hypot(point.x - firstX, point.y - firstY);
-        if (dist < 15) {
-          // Close loop!
-          const ptsPairs: number[][] = [];
-          for (let i = 0; i < polyPoints.length; i += 2) {
-            ptsPairs.push([polyPoints[i], polyPoints[i + 1]]);
-          }
-
-          // Calculate bounding box
-          const xs = ptsPairs.map((p) => p[0]);
-          const ys = ptsPairs.map((p) => p[1]);
-          const minX = Math.min(...xs);
-          const maxX = Math.max(...xs);
-          const minY = Math.min(...ys);
-          const maxY = Math.max(...ys);
-
-          const newAnn: CanvasAnnotation = {
-            id: `poly-${Date.now()}`,
-            project_class_id: activeClassId,
-            annotation_type: 'polygon',
-            coordinates: { points: ptsPairs },
-            bbox: { x: minX, y: minY, w: maxX - minX, h: maxY - minY },
-            area: (maxX - minX) * (maxY - minY) * 0.5,
-          };
-
-          setPolyPoints([]);
-          pushHistory([...annotations, newAnn]);
-          return;
-        }
+    if (disabled) return;
+    if (activeTool === 'select') {
+      const hit = stage.current?.getIntersection({ x: local[0], y: local[1] });
+      if (hit?.name() === 'vertex' && selected) {
+        const index = Number(hit.id());
+        setSelectedVertex(index);
+        drag.current = { kind: 'vertex', index, annotation: selected, screenStart: local };
+      } else {
+        const found = annotations.find(({ id }) => id === hit?.id());
+        // Keep an edge editable within the same hit tolerance used to add a vertex.
+        if (!found && selected && (selected.annotation_type === 'polygon' || selected.annotation_type === 'polyline') &&
+          nearestEdgePoint(annotationPoints(selected), point, selected.annotation_type === 'polygon', 9 / scale)) return;
+        setSelectedVertex(null);
+        setSelectedId(found?.id ?? null);
+        if (found) drag.current = { kind: 'move', start: point, annotation: found, screenStart: local };
       }
-
-      setPolyPoints([...polyPoints, point.x, point.y]);
+      if (drag.current) event.currentTarget.setPointerCapture(event.pointerId);
+      return;
     }
-  };
-
-  const handleMouseMove = (e: any) => {
-    if (!isDrawingBox || !boxStart) return;
-    const stage = e.target.getStage();
-    const point = stage.getRelativePointerPosition();
-
-    const x = Math.min(boxStart.x, point.x);
-    const y = Math.min(boxStart.y, point.y);
-    const w = Math.abs(point.x - boxStart.x);
-    const h = Math.abs(point.y - boxStart.y);
-
-    setCurrentBox({ x, y, w, h });
-  };
-
-  const handleMouseUp = () => {
-    if (isDrawingBox && currentBox && currentBox.w > 5 && currentBox.h > 5) {
-      const newAnn: CanvasAnnotation = {
-        id: `box-${Date.now()}`,
-        project_class_id: activeClassId,
-        annotation_type: 'box',
-        coordinates: currentBox,
-        bbox: currentBox,
-        area: currentBox.w * currentBox.h,
-      };
-
-      pushHistory([...annotations, newAnn]);
+    if (dist(point, clampImagePoint(point, image)) > 0) return;
+    if (!activeClassId) {
+      setNotice(classes.length ? 'Choose a class before drawing.' : 'Add a label class in Settings before drawing.');
+      return;
     }
-    setIsDrawingBox(false);
-    setBoxStart(null);
-    setCurrentBox(null);
-  };
+    if (openShape) {
+      if (openShape === 'polygon' && points.length >= 3 && dist(point, points[0]) * scale <= 10) {
+        finish();
+      } else if (points.length && dist(point, points[points.length - 1]) * scale < 3) {
+        return;
+      } else if (points.length < shapeTools[openShape].maximum) {
+        setNotice('');
+        setPoints([...points, point]);
+      }
+    } else if (lineStart) {
+      if (dist(lineStart, point) * scale >= 2 && commit('line', [lineStart, point])) {
+        setPoints([]);
+        setHover(null);
+      }
+    } else if (activeTool === 'point') {
+      commit('point', [point]);
+    } else if (activeTool === 'box' || activeTool === 'circle' || activeTool === 'line') {
+      drag.current = { kind: 'draw', start: point, shape: activeTool, screenStart: local };
+      setScratch({ shape: activeTool, points: [point, point] });
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+  }
+
+  function draggedShape(action: Exclude<Drag, { kind: 'pan' }>, point: Point, imageBounds: HTMLImageElement): NonNullable<typeof scratch> {
+    if (action.kind === 'draw') {
+      const end = clampImagePoint(point, imageBounds);
+      return { shape: action.shape, points: [action.start, action.shape === 'circle' ? clampCircleEdge(action.start, end, imageBounds) : end] };
+    }
+    const { annotation } = action;
+    const shape = annotation.annotation_type;
+    const vertices = annotationPoints(annotation);
+    if (action.kind === 'move' || (shape === 'circle' && action.index === 0)) {
+      const start = action.kind === 'move' ? action.start : vertices[0];
+      return { shape, id: annotation.id, points: translateShape(vertices, annotation.bbox, [point[0] - start[0], point[1] - start[1]], imageBounds) };
+    }
+    const end = clampImagePoint(point, imageBounds);
+    const next = shape === 'circle' ? clampCircleEdge(vertices[0], end, imageBounds) : end;
+    return { shape, id: annotation.id, points: vertices.map((vertex, index) => index === action.index ? next : vertex) };
+  }
+
+  function moveGesture(event: PointerEvent<HTMLDivElement>) {
+    if (!image) return;
+    const local = localPoint(event);
+    const action = drag.current;
+    if (action?.kind === 'pan') {
+      setView({ scale, x: action.origin[0] + local[0] - action.start[0], y: action.origin[1] + local[1] - action.start[1] });
+    } else if (action && !disabled && (scratch || dist(local, action.screenStart) >= 2)) {
+      setScratch(draggedShape(action, imagePoint(local), image));
+    } else if ((openShape || lineStart) && points.length) {
+      setHover(clampImagePoint(imagePoint(local), image));
+    }
+  }
+
+  function endGesture(event: PointerEvent<HTMLDivElement>) {
+    const action = drag.current;
+    drag.current = null;
+    setPanning(false);
+    if (!image || !action || action.kind === 'pan' || disabled) return;
+    const local = localPoint(event);
+    const movement = dist(local, action.screenStart);
+    if (action.kind === 'draw' && action.shape === 'line' && movement < 3) {
+      setPoints([action.start]);
+      setHover(null);
+      setNotice('');
+      setScratch(null);
+      return;
+    }
+    if (movement < 2) {
+      setScratch(null);
+      return;
+    }
+    const result = draggedShape(action, imagePoint(local), image);
+    const original = action.kind === 'draw' ? undefined : action.annotation;
+    if (original ? annotationPoints(original).some((vertex, index) => dist(vertex, result.points[index]) > 1e-6)
+      : dist(result.points[0], result.points[1]) * scale >= 3) {
+      commit(result.shape, result.points, original);
+    }
+    setScratch(null);
+  }
+
+  function deleteSelection(vertexOnly: boolean) {
+    if (!selected || disabled) return;
+    if (vertexOnly && selectedVertex !== null &&
+      (selected.annotation_type === 'polygon' || selected.annotation_type === 'polyline')) {
+      if (commit(selected.annotation_type, annotationPoints(selected).filter((_, index) => index !== selectedVertex), selected)) setSelectedVertex(null);
+    } else {
+      onAnnotationsChange(annotations.filter(({ id }) => id !== selected.id));
+      setSelectedId(null);
+      setSelectedVertex(null);
+    }
+  }
+
+  function addVertex(event: React.MouseEvent<HTMLDivElement>) {
+    if (openShape) { finish(); return; }
+    if (!selected || disabled || (selected.annotation_type !== 'polygon' && selected.annotation_type !== 'polyline')) return;
+    const vertices = annotationPoints(selected);
+    const edge = nearestEdgePoint(vertices, imagePoint(localPoint(event)), selected.annotation_type === 'polygon', 9 / scale);
+    if (!edge) return;
+    vertices.splice(edge.index, 0, edge.point);
+    if (commit(selected.annotation_type, vertices, selected)) setSelectedVertex(edge.index);
+  }
+
+  const hint = imageError ? 'Could not load this image.' :
+    !image ? 'Loading image…' :
+    activeTool === 'select' ? 'Drag a shape or its handles to edit it. Double-click a polygon or polyline edge to add a vertex.' :
+    activeTool === 'pan' ? 'Drag the image to pan.' : shapeTools[activeTool].help;
 
   return (
-    <div className="relative w-full h-full bg-slate-950 overflow-hidden flex items-center justify-center">
-      <Stage
-        width={1000}
-        height={700}
-        scaleX={scale}
-        scaleY={scale}
-        x={position.x}
-        y={position.y}
-        onWheel={handleWheel}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        data-testid="konva-stage"
-      >
-        <Layer>
-          {imageObj && <KonvaImage image={imageObj} name="background-img" />}
-
-          {/* Render Existing Annotations */}
-          {annotations.map((ann) => {
-            const color = getClassColor(ann.project_class_id);
-            const isSelected = ann.id === selectedId;
-
-            if (ann.annotation_type === 'box') {
-              return (
-                <Rect
-                  key={ann.id}
-                  id={ann.id}
-                  x={ann.bbox.x}
-                  y={ann.bbox.y}
-                  width={ann.bbox.w}
-                  height={ann.bbox.h}
-                  stroke={color}
-                  strokeWidth={isSelected ? 3 : 2}
-                  fill={`${color}33`}
-                  draggable={activeTool === 'select'}
-                  onClick={() => setSelectedId(ann.id)}
-                  onTap={() => setSelectedId(ann.id)}
-                />
-              );
-            } else if (ann.annotation_type === 'polygon' && ann.coordinates?.points) {
-              const flatPoints = ann.coordinates.points.flat();
-              return (
-                <Line
-                  key={ann.id}
-                  id={ann.id}
-                  points={flatPoints}
-                  stroke={color}
-                  strokeWidth={isSelected ? 3 : 2}
-                  fill={`${color}33`}
-                  closed={true}
-                  onClick={() => setSelectedId(ann.id)}
-                />
-              );
-            }
-            return null;
-          })}
-
-          {/* Drawing Box Preview */}
-          {currentBox && (
-            <Rect
-              x={currentBox.x}
-              y={currentBox.y}
-              width={currentBox.w}
-              height={currentBox.h}
-              stroke={getClassColor(activeClassId)}
-              strokeWidth={2}
-              dash={[4, 4]}
-            />
-          )}
-
-          {/* Drawing Polygon Preview */}
-          {polyPoints.length > 0 && (
-            <>
-              <Line
-                points={polyPoints}
-                stroke={getClassColor(activeClassId)}
-                strokeWidth={2}
-                dash={[4, 4]}
-              />
-              {polyPoints.map((val, idx) => {
-                if (idx % 2 === 0) {
-                  return (
-                    <Circle
-                      key={idx}
-                      x={val}
-                      y={polyPoints[idx + 1]}
-                      radius={idx === 0 ? 6 : 4}
-                      fill={idx === 0 ? '#10B981' : getClassColor(activeClassId)}
-                    />
-                  );
-                }
-                return null;
-              })}
-            </>
-          )}
-        </Layer>
-      </Stage>
+    <div className="mouse-annotation-workspace">
+      <div ref={container} tabIndex={0} role="group" aria-label="Annotation image canvas" aria-describedby={helpId}
+        data-testid="annotation-stage" data-image-ready={Boolean(image)}
+        data-image-x={view.x} data-image-y={view.y} data-image-scale={scale}
+        className="mouse-annotation-stage focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-brand-400"
+        style={{ cursor: panning ? 'grabbing' : activeTool === 'pan' ? 'grab' : activeTool === 'select' ? 'default' : 'crosshair' }}
+        onPointerDown={startGesture}
+        onPointerMove={moveGesture}
+        onPointerLeave={() => setHover(null)}
+        onPointerUp={endGesture}
+        onPointerCancel={() => { drag.current = null; setPanning(false); setScratch(null); }}
+        onLostPointerCapture={() => {
+          if (drag.current) { drag.current = null; setPanning(false); setScratch(null); }
+        }}
+        onDoubleClick={addVertex}
+        onContextMenu={(event) => { if (!disabled && openShape && points.length) { event.preventDefault(); finish(); } }}
+        onKeyDown={(event) => {
+          if (disabled || event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+          if (event.key === 'Escape') cancel();
+          else if (event.key === 'Enter' && openShape && points.length && !event.repeat) finish();
+          else if (event.key === 'Backspace' && points.length) { setPoints(points.slice(0, -1)); setNotice(''); }
+          else if ((event.key === 'Delete' || event.key === 'Backspace') && selected && !event.repeat) deleteSelection(true);
+          else return;
+          event.preventDefault();
+        }}>
+        <Stage ref={stage} width={viewport.width} height={viewport.height} data-testid="konva-stage"
+          onWheel={(event) => {
+            if (!image) return;
+            event.evt.preventDefault();
+            if (!drag.current) zoom(event.evt.deltaY < 0 ? 1.12 : 1 / 1.12, localPoint(event.evt));
+          }}>
+          <Layer>
+            <Group x={view.x} y={view.y} scaleX={scale} scaleY={scale}>
+              {image && <KonvaImage image={image} listening={false} />}
+              <Group clipWidth={image?.width} clipHeight={image?.height}>
+                {visibleAnnotations.map((annotation) => <ShapeMark key={annotation.id} annotation={annotation}
+                  stroke={stroke(annotation.project_class_id)} scale={scale} selected={annotation.id === (visibleSelection?.id ?? keyboardOverlay?.editingId)} />)}
+                {visibleSelection && !disabled && annotationPoints(visibleSelection).map(([x, y], index) => (
+                  <Circle key={index} id={String(index)} name="vertex" x={x} y={y} radius={5 / scale}
+                    fill={index === selectedVertex ? '#efb46c' : '#21180e'} stroke="#efb46c" strokeScaleEnabled={false} />
+                ))}
+                {geometry && scratch && !scratch.id && <ShapeMark annotation={{ ...geometry, annotation_type: scratch.shape }}
+                  stroke={stroke(activeClassId)} scale={scale} draft />}
+                {scratch?.shape === 'line' && !scratch.id && <DraftVertex point={scratch.points[0]} scale={scale} />}
+                {(openShape || lineStart) && points.length > 0 && (
+                  <>
+                    {points.length > 1 && <VisiblePath points={points.flat()} stroke="#fff8ef" draft />}
+                    {hover && <VisiblePath points={[...points[points.length - 1], ...hover]} stroke="#fff8ef" draft dashed />}
+                    {openShape === 'polygon' && points.length > 2 &&
+                      <VisiblePath points={[...points[points.length - 1], ...points[0]]} stroke="#fff8ef" draft dashed />}
+                    {points.map((point, index) => <DraftVertex key={index} point={point} scale={scale} closes={index === 0 && openShape === 'polygon'} />)}
+                  </>
+                )}
+                {keyboardOverlay && (
+                  <>
+                    {keyboardGeometry ? <ShapeMark annotation={{ ...keyboardGeometry, annotation_type: keyboardOverlay.shape }}
+                      stroke="#f0bb7d" scale={scale} draft /> : <Line points={keyboardOverlay.points.flat()} stroke="#f0bb7d"
+                        strokeScaleEnabled={false} dash={[5, 4]} listening={false} />}
+                    {keyboardOverlay.points.map(([x, y], index) => (
+                      <Circle key={index} x={x} y={y} radius={3 / scale} fill="#f0bb7d" listening={false} />
+                    ))}
+                    <Circle x={keyboardOverlay.cursor[0]} y={keyboardOverlay.cursor[1]} radius={6 / scale}
+                      stroke="#f0bb7d" strokeScaleEnabled={false} listening={false} />
+                  </>
+                )}
+              </Group>
+            </Group>
+          </Layer>
+        </Stage>
+      </div>
+      <div className="mouse-annotation-footer">
+        <p id={helpId} className={notice || imageError ? 'text-rose-300' : 'text-slate-300'} aria-live="polite">{notice || hint}</p>
+        <div className="mouse-annotation-actions">
+          {(openShape || lineStart) && points.length > 0 && <>
+            {openShape && <Button type="button" size="sm" disabled={disabled || points.length < shapeTools[openShape].minimum} onClick={finish}>Finish shape</Button>}
+            <Button type="button" size="sm" variant="outline" onClick={() => { setPoints(points.slice(0, -1)); setNotice(''); }}>Undo last point</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={cancel}>Cancel shape</Button>
+          </>}
+          {selected && !disabled && <>
+            <label className="flex items-center gap-2">Shape class
+              <select className="rounded border bg-slate-950 px-2 py-1" value={selected.project_class_id} onChange={(event) => {
+                const label = event.target.value;
+                onAnnotationsChange(annotations.map((item) => item.id === selected.id ? { ...item, project_class_id: label } : item));
+              }}>
+                {classes.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+              </select>
+            </label>
+            {selectedVertex !== null && (selected.annotation_type === 'polygon' || selected.annotation_type === 'polyline') &&
+              <Button type="button" size="sm" variant="outline" disabled={annotationPoints(selected).length <= shapeTools[selected.annotation_type].minimum}
+                onClick={() => deleteSelection(true)}>Remove vertex</Button>}
+            <Button type="button" size="sm" variant="outline" onClick={() => deleteSelection(false)}>Delete shape</Button>
+          </>}
+        </div>
+        <div className="mouse-annotation-zoom">
+          <Button type="button" size="sm" variant="outline" aria-label="Zoom out" disabled={!image} onClick={() => zoom(1 / 1.25, [viewport.width / 2, viewport.height / 2])}>−</Button>
+          <span className="font-mono" aria-label="Zoom">{Math.round(scale * 100)}%</span>
+          <Button type="button" size="sm" variant="outline" aria-label="Zoom in" disabled={!image} onClick={() => zoom(1.25, [viewport.width / 2, viewport.height / 2])}>+</Button>
+          <Button type="button" size="sm" variant="ghost" disabled={!image} onClick={fit}>Fit image</Button>
+        </div>
+      </div>
     </div>
   );
-};
+}

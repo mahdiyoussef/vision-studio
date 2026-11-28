@@ -1,0 +1,18 @@
+[package]
+name = "vision-studio-native"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+eframe = { version = "0.32.3", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+vision-studio-engine = { path = "../../crates/studio-engine" }
+zeroize = "1"
+
+[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+
+[dev-dependencies]
+rusqlite = { version = "0.37", features = ["bundled"] }

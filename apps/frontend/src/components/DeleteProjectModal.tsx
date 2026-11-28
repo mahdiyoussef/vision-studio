@@ -38,7 +38,7 @@ export const DeleteProjectModal: React.FC<DeleteProjectModalProps> = ({
           <div className="w-10 h-10 rounded-full bg-rose-500/10 border border-rose-500/30 flex items-center justify-center text-rose-400">
             <AlertTriangle className="h-5 w-5" />
           </div>
-          <DialogTitle className="text-lg font-bold text-slate-100">Delete Project</DialogTitle>
+          <DialogTitle className="text-lg font-semibold text-slate-100">Delete Project</DialogTitle>
           <DialogDescription className="text-xs text-slate-400 leading-relaxed">
             Are you sure you want to delete <span className="font-semibold text-slate-200">{project.name}</span>? This action cannot be undone and will permanently remove all associated media assets, annotations, and training runs.
           </DialogDescription>

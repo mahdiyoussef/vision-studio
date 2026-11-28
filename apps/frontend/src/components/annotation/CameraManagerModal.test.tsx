@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { CameraManagerModal } from './CameraManagerModal';
 
@@ -30,5 +31,25 @@ describe('CameraManagerModal', () => {
     expect(screen.getByText(/RTSP & IP Camera Streams/i)).toBeInTheDocument();
     expect(await screen.findByText(/Workshop Entrance Camera/i)).toBeInTheDocument();
     expect(screen.getByText(/Capture Snapshot/i)).toBeInTheDocument();
+  });
+
+  it('returns keyboard focus to the camera launcher after Escape', async () => {
+    function CameraLauncher() {
+      const [open, setOpen] = useState(false);
+      return <>
+        <button onClick={() => setOpen(true)}>Manage cameras</button>
+        {open && <CameraManagerModal projectId="proj-1" onClose={() => setOpen(false)} />}
+      </>;
+    }
+    render(<CameraLauncher />);
+    const launcher = screen.getByRole('button', { name: 'Manage cameras' });
+    launcher.focus();
+    fireEvent.click(launcher);
+    const dialog = await screen.findByRole('dialog', { name: 'RTSP & IP Camera Streams' });
+    await screen.findByText('Workshop Entrance Camera');
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    await waitFor(() => expect(launcher).toHaveFocus());
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

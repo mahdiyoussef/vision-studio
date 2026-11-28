@@ -1,15 +1,16 @@
-import json
 import os
 import shutil
 import tempfile
 import zipfile
 from datetime import datetime, timezone
-from typing import Dict, List, Tuple
+from math import cos, sin, tau
+from typing import Dict, List
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 
-from services.api.models import Project, MediaAsset, Annotation, ProjectClass
+from services.api.models import Project, MediaAsset
+from services.api.services.annotation_state import OBJECT_SHAPES, annotation_revision, training_media
 
 
 def is_polygon_self_intersecting(points: List[List[float]]) -> bool:
@@ -17,11 +18,20 @@ def is_polygon_self_intersecting(points: List[List[float]]) -> bool:
     if len(points) < 4:
         return False
 
-    def ccw(A, B, C):
-        return (C[1] - A[1]) * (B[0] - A[0]) > (B[1] - A[1]) * (C[0] - A[0])
+    def orientation(a, b, c):
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 
-    def intersect(A, B, C, D):
-        return ccw(A, C, D) != ccw(B, C, D) and ccw(A, B, C) != ccw(A, B, D)
+    def contains(a, b, c):
+        return min(a[0], b[0]) <= c[0] <= max(a[0], b[0]) and min(a[1], b[1]) <= c[1] <= max(a[1], b[1])
+
+    def intersect(a, b, c, d):
+        abc, abd = orientation(a, b, c), orientation(a, b, d)
+        cda, cdb = orientation(c, d, a), orientation(c, d, b)
+        return (
+            (abc * abd < 0 and cda * cdb < 0)
+            or (abc == 0 and contains(a, b, c)) or (abd == 0 and contains(a, b, d))
+            or (cda == 0 and contains(c, d, a)) or (cdb == 0 and contains(c, d, b))
+        )
 
     lines = []
     n = len(points)
@@ -40,7 +50,7 @@ def is_polygon_self_intersecting(points: List[List[float]]) -> bool:
     return False
 
 
-async def export_coco(project_id: str, train_ratio: float, db: AsyncSession) -> Dict:
+async def export_coco(project_id: str, train_ratio: float, db: AsyncSession, *, training_snapshot: bool = False) -> Dict:
     stmt = (
         select(Project)
         .where(Project.id == project_id)
@@ -58,7 +68,8 @@ async def export_coco(project_id: str, train_ratio: float, db: AsyncSession) -> 
     # Map categories
     categories = []
     class_id_map = {}
-    for idx, cls in enumerate(project.classes, start=1):
+    classes = sorted(project.classes, key=lambda cls: cls.id) if training_snapshot else project.classes
+    for idx, cls in enumerate(classes, start=1):
         class_id_map[cls.id] = idx
         categories.append({
             "id": idx,
@@ -70,16 +81,28 @@ async def export_coco(project_id: str, train_ratio: float, db: AsyncSession) -> 
     coco_annotations = []
     ann_id_counter = 1
 
-    for img_idx, media in enumerate(project.media_assets, start=1):
-        images.append({
+    media_list = await training_media(project.media_assets, project_id, db) if training_snapshot else project.media_assets
+    if training_snapshot:
+        media_list = sorted(media_list, key=lambda media: media.id)
+    for img_idx, media in enumerate(media_list, start=1):
+        image = {
             "id": img_idx,
             "file_name": media.filename,
             "width": media.width or 800,
             "height": media.height or 600,
             "date_captured": media.created_at.isoformat()
-        })
+        }
+        if training_snapshot:
+            image.update(
+                media_id=media.id, source_path=media.file_path, capture_group=media.capture_group,
+                annotation_revision=annotation_revision(media.annotations),
+            )
+        images.append(image)
 
-        for ann in media.annotations:
+        annotations = sorted(media.annotations, key=lambda ann: ann.id) if training_snapshot else media.annotations
+        for ann in annotations:
+            if ann.annotation_type not in OBJECT_SHAPES:
+                continue
             cat_id = class_id_map.get(ann.project_class_id, 1)
             bbox = ann.bbox  # {"x": float, "y": float, "w": float, "h": float}
             bbox_coco = [bbox.get("x", 0.0), bbox.get("y", 0.0), bbox.get("w", 0.0), bbox.get("h", 0.0)]
@@ -88,10 +111,16 @@ async def export_coco(project_id: str, train_ratio: float, db: AsyncSession) -> 
             if ann.annotation_type == "polygon" and "points" in ann.coordinates:
                 flat_pts = []
                 for pt in ann.coordinates["points"]:
-                    flat_pts.extend([pt[0], pt[1]])
+                    flat_pts.extend([pt["x"], pt["y"]] if isinstance(pt, dict) else [pt[0], pt[1]])
                 segmentation = [flat_pts]
+            elif ann.annotation_type == "circle":
+                x, y, width, _ = bbox_coco
+                radius = width / 2
+                segmentation = [[coordinate for index in range(32) for coordinate in (
+                    x + radius + radius * cos(index * tau / 32), y + radius + radius * sin(index * tau / 32),
+                )]]
 
-            coco_annotations.append({
+            annotation = {
                 "id": ann_id_counter,
                 "image_id": img_idx,
                 "category_id": cat_id,
@@ -99,7 +128,10 @@ async def export_coco(project_id: str, train_ratio: float, db: AsyncSession) -> 
                 "area": ann.area or (bbox.get("w", 0.0) * bbox.get("h", 0.0)),
                 "bbox": bbox_coco,
                 "iscrowd": 0
-            })
+            }
+            if training_snapshot:
+                annotation["annotation_id"] = ann.id
+            coco_annotations.append(annotation)
             ann_id_counter += 1
 
     return {
@@ -116,7 +148,12 @@ async def export_coco(project_id: str, train_ratio: float, db: AsyncSession) -> 
     }
 
 
-async def export_yolo_zip(project_id: str, train_ratio: float, db: AsyncSession) -> str:
+def format_yolo_box(class_index: int, bbox: list[float], width: int, height: int) -> str:
+    x, y, w, h = bbox
+    return f"{class_index} {(x + w / 2) / width:.6f} {(y + h / 2) / height:.6f} {w / width:.6f} {h / height:.6f}\n"
+
+
+async def export_yolo_zip(project_id: str, train_ratio: float, db: AsyncSession, *, strict: bool = False) -> str:
     stmt = (
         select(Project)
         .where(Project.id == project_id)
@@ -146,8 +183,12 @@ async def export_yolo_zip(project_id: str, train_ratio: float, db: AsyncSession)
         os.makedirs(labels_train, exist_ok=True)
         os.makedirs(labels_val, exist_ok=True)
 
-        media_list = project.media_assets
+        media_list = await training_media(project.media_assets, project_id, db) if strict else project.media_assets
         train_count = int(len(media_list) * train_ratio)
+        if strict and not 0 < train_count < len(media_list):
+            raise ValueError(
+                "Add at least two images eligible for training. Approve images with model suggestions before training."
+            )
 
         for idx, media in enumerate(media_list):
             is_train = idx < train_count
@@ -155,15 +196,18 @@ async def export_yolo_zip(project_id: str, train_ratio: float, db: AsyncSession)
             target_lbl_dir = labels_train if is_train else labels_val
 
             # Copy image file if exists
-            if os.path.exists(media.file_path):
-                shutil.copy(media.file_path, os.path.join(target_img_dir, media.filename))
+            filename = f"{media.id}{os.path.splitext(media.filename)[1]}" if strict else media.filename
+            if os.path.isfile(media.file_path):
+                shutil.copy(media.file_path, os.path.join(target_img_dir, filename))
+            elif strict:
+                raise ValueError(f"Cannot train because the file for {media.filename} is missing.")
             else:
                 # Create stub image file for testing
                 with open(os.path.join(target_img_dir, media.filename), "wb") as f:
                     f.write(b"")
 
             # Write YOLO txt label file
-            txt_filename = os.path.splitext(media.filename)[0] + ".txt"
+            txt_filename = os.path.splitext(filename)[0] + ".txt"
             txt_path = os.path.join(target_lbl_dir, txt_filename)
 
             lines = []
@@ -171,32 +215,22 @@ async def export_yolo_zip(project_id: str, train_ratio: float, db: AsyncSession)
             img_h = media.height or 600.0
 
             for ann in media.annotations:
+                if ann.annotation_type not in OBJECT_SHAPES:
+                    continue
                 cls_idx = class_idx_map.get(ann.project_class_id, 0)
                 bbox = ann.bbox
-                x = bbox.get("x", 0.0)
-                y = bbox.get("y", 0.0)
-                w = bbox.get("w", 0.0)
-                h = bbox.get("h", 0.0)
-
-                # Normalize YOLO bbox: x_center, y_center, width, height (0..1)
-                x_center = (x + w / 2.0) / img_w
-                y_center = (y + h / 2.0) / img_h
-                w_norm = w / img_w
-                h_norm = h / img_h
-
-                lines.append(f"{cls_idx} {x_center:.6f} {y_center:.6f} {w_norm:.6f} {h_norm:.6f}\n")
+                box = [bbox.get(key, 0.0) for key in ("x", "y", "w", "h")]
+                lines.append(format_yolo_box(cls_idx, box, img_w, img_h))
 
             with open(txt_path, "w") as f:
                 f.writelines(lines)
 
         # Write data.yaml
-        yaml_content = f"""path: .
-train: images/train
-val: images/val
-names:
-"""
-        for idx, cls in enumerate(project.classes):
-            yaml_content += f"  {idx}: {cls.name}\n"
+        import yaml
+        yaml_content = yaml.safe_dump({
+            "path": ".", "train": "images/train", "val": "images/val",
+            "names": {idx: cls.name for idx, cls in enumerate(project.classes)},
+        })
 
         with open(os.path.join(dataset_dir, "data.yaml"), "w") as f:
             f.write(yaml_content)
