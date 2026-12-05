@@ -28,7 +28,7 @@ For work on the current Electron app, see the [Electron feature backlog](electro
 | 14 | P0 | #19 | ○ | Evaluation and error explorer | #13, #17 | Metrics agree with reference fixtures. A keyboard user can open misses and false positives against the exact evaluated model. |
 | 15 | P1 | #30 | ○ | Guided onboarding and release checks | P0 pilot, prediction from #28 | A first-time keyboard user completes import through prediction. Release checks cover supported OSes, upgrades, and recovery. |
 | 16 | P1 | #9 | ○ | Review queues and labeling guides | #8, #11 | Reviewers can return or approve items with keys. State and decisions are auditable. |
-| 17 | P1 | #15 | ○ | Dataset format interchange | #3, #8, #13 | COCO, YOLO, CVAT, Pascal VOC, and LabelMe fixtures preserve supported geometry and report per-item losses. |
+| 17 | P1 | #15 | ◐ | Dataset format interchange | #3, #8, #13 | COCO, YOLO, CVAT, Pascal VOC, and LabelMe fixtures preserve supported geometry and report per-item losses. |
 | 18 | P1 | #18 | ○ | Repeatable experiments | #13, #16, #17 | Replay resolves exact manifests, config, dependencies, and model hashes and identifies environment drift. |
 | 19 | P1 | #28 | ○ | Inference playground and batch scoring | #16, #17 | A keyboard user compares results and sends drafts to labeling. Interrupted batches resume with model and parameter lineage. |
 | 20 | P1 | #14 | ○ | Augmentation recipe lab | #3, #16 | Keyboard-editable Albumentations settings reproduce seeded previews and report discarded labels by class. |

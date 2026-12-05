@@ -18,7 +18,8 @@ import { ExportDatasetModal } from '@/components/annotation/ExportDatasetModal';
 import { QualityLinterModal } from '@/components/annotation/QualityLinterModal';
 import { CameraManagerModal } from '@/components/annotation/CameraManagerModal';
 import { SemanticSearchModal } from '@/components/media/SemanticSearchModal';
-import { autoLabelApply, autoLabelPreview, importExternalAnnotations, predictSam } from '@/api/studioApi';
+import { autoLabelApply, autoLabelPreview, predictSam, previewExternalAnnotations, type AnnotationImportPreview } from '@/api/studioApi';
+import { AnnotationImportDialog } from '@/components/annotation/AnnotationImportDialog';
 import { Button } from '@/components/ui/button';
 import {
   Square,
@@ -108,6 +109,10 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
   const [isLinterModalOpen, setIsLinterModalOpen] = useState(false);
   const [isCameraModalOpen, setIsCameraModalOpen] = useState(false);
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
+  const [annotationImport, setAnnotationImport] = useState<{
+    file: File;
+    preview: AnnotationImportPreview;
+  }>();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const annotationFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -286,16 +291,8 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
     e.target.value = '';
     if (!file || !canSave || dirty) return;
     await runAnnotationOperation(async () => {
-      const result = await importExternalAnnotations(project.id, activeMediaId, file);
-      setSnapshot(activeMediaId, await fetchMediaAnnotations(activeMediaId));
-      if (result.new_classes_created.length) {
-        const updated = await getProject(project.id);
-        onProjectChange(updated);
-        if (!activeClassId) setActiveClassId(updated.classes[0]?.id ?? '');
-      }
-      setMediaAssets((previous) => previous.map((media) => media.id === activeMediaId
-        ? { ...media, annotation_status: 'completed' } : media));
-      setStatus(`Imported ${result.imported_annotations} annotations.`);
+      const preview = await previewExternalAnnotations(project.id, activeMediaId, file);
+      setAnnotationImport({ file, preview });
     });
   };
 
@@ -732,6 +729,25 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
         shortcuts={shortcuts} onShortcutsChange={setShortcuts} />
 
       <DatasetImportDialog projectId={project.id} open={importOpen} onClose={() => setImportOpen(false)} onImported={() => void loadMedia()} />
+      {annotationImport && <AnnotationImportDialog
+        project={project}
+        mediaId={activeMediaId}
+        file={annotationImport.file}
+        preview={annotationImport.preview}
+        onClose={() => setAnnotationImport(undefined)}
+        onImported={async (result) => {
+          setAnnotationImport(undefined);
+          setSnapshot(activeMediaId, await fetchMediaAnnotations(activeMediaId));
+          if (result.new_classes_created.length) {
+            const updated = await getProject(project.id);
+            onProjectChange(updated);
+            if (!activeClassId) setActiveClassId(updated.classes[0]?.id ?? '');
+          }
+          setMediaAssets((previous) => previous.map((media) => media.id === activeMediaId
+            ? { ...media, annotation_status: 'completed' } : media));
+          setStatus(`Imported ${result.imported_annotations} annotations.`);
+        }}
+      />}
       {cocoImportOpen && <CocoImportDialog project={project} onClose={() => setCocoImportOpen(false)}
         onImported={(ids) => {
           const touched = new Set(ids);

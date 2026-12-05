@@ -16,7 +16,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from services.api.models import Project, ProjectClass, Annotation
+from services.api.models import Project, ProjectClass, Annotation, MediaAsset
 from services.api.schemas import AnnotationCreate
 from services.api.services.annotation_state import lock_annotation_image
 from services.api.services.annotation_validation import check_polygon_budget, coordinates, point_geometry, validated_annotation
@@ -30,8 +30,10 @@ def parse_pascal_voc(xml_content: str, img_width: float = 1.0, img_height: float
     if size_elem is not None:
         w_el = size_elem.find("width")
         h_el = size_elem.find("height")
-        if w_el is not None and w_el.text: img_width = float(w_el.text) or img_width
-        if h_el is not None and h_el.text: img_height = float(h_el.text) or img_height
+        if w_el is not None and w_el.text:
+            img_width = float(w_el.text) or img_width
+        if h_el is not None and h_el.text:
+            img_height = float(h_el.text) or img_height
 
     items = []
     for obj in root.findall("object"):
@@ -162,12 +164,86 @@ def parse_annotation_file(raw_content, forced_format):
     raise ValueError("Unsupported annotation file format.")
 
 
+async def preview_external_annotations(
+    project_id: str,
+    media_id: str,
+    raw_content: str,
+    db: AsyncSession,
+    forced_format: str = "auto",
+):
+    items = await asyncio.to_thread(parse_annotation_file, raw_content, forced_format)
+    if not 1 <= len(items) <= 3000:
+        raise ValueError("Choose a file containing 1–3000 supported annotations.")
+    check_polygon_budget(item["coordinates"].get("points") for item in items if item["annotation_type"] == "polygon")
+    media = await db.get(MediaAsset, media_id)
+    if media is None or media.project_id != project_id:
+        raise HTTPException(404, "Image not found in this project.")
+    if not media.width or not media.height:
+        raise ValueError("The image dimensions are unavailable.")
+    project = await db.get(Project, project_id)
+    if project is None:
+        raise ValueError("Project not found")
+
+    classes = sorted(project.classes, key=lambda row: row.name.casefold())
+    lower_classes = {row.name.casefold(): row.id for row in classes}
+    seen = {}
+    shapes = []
+    losses = []
+    for index, item in enumerate(items):
+        name = item["class_name"].strip()
+        key = name.casefold()
+        destination = lower_classes.get(key)
+        if destination is None:
+            losses.append({
+                "index": index,
+                "reason": "A new project label would be created.",
+            })
+        bbox = item["bbox"]
+        pixel_bbox = {
+            key: value * (media.width if key in ("x", "w") else media.height)
+            for key, value in bbox.items()
+        }
+        if not destination:
+            status = "new_label"
+        else:
+            status = "mapped"
+        shapes.append({
+            "index": index,
+            "class_name": name,
+            "class_id": destination,
+            "annotation_type": item["annotation_type"],
+            "bbox": pixel_bbox,
+            "area": item["area"],
+            "status": status,
+        })
+        seen.setdefault(key, name)
+    categories = [
+        {
+            "name": name,
+            "class_id": lower_classes.get(name.casefold()),
+            "count": sum(item["class_name"].casefold() == name.casefold() for item in items),
+        }
+        for name in seen.values()
+    ]
+    return {
+        "format": detect_annotation_format(raw_content),
+        "source_width": None,
+        "source_height": None,
+        "media_id": media_id,
+        "categories": categories,
+        "shapes": shapes,
+        "losses": losses,
+        "ready": len(shapes),
+    }
+
+
 async def import_annotations_to_media(
     project_id: str,
     media_id: str,
     raw_content: str,
     db: AsyncSession,
-    forced_format: str = "auto"
+    forced_format: str = "auto",
+    mapping: dict[str, str | None] | None = None,
 ) -> Tuple[int, List[str]]:
     """Parse content and import annotations into a target media asset."""
     items = await asyncio.to_thread(parse_annotation_file, raw_content, forced_format)
@@ -189,6 +265,10 @@ async def import_annotations_to_media(
         raise ValueError(f"Project not found: {project_id}")
 
     class_map = {c.name.casefold(): c.id for c in proj.classes}
+    mapped_names = {
+        str(name).casefold(): destination
+        for name, destination in (mapping or {}).items()
+    }
     new_classes = []
 
     # Palette for new classes
@@ -200,6 +280,14 @@ async def import_annotations_to_media(
         if not c_name or len(c_name) > 100:
             raise ValueError("Use non-empty annotation label names up to 100 characters.")
         key = c_name.casefold()
+        if mapping is not None:
+            destination = mapped_names.get(key)
+            if destination is None:
+                continue
+            if destination not in class_map.values():
+                raise ValueError("Annotation label mappings must reference project labels.")
+            if key not in class_map:
+                class_map[key] = destination
         if key not in class_map:
             # Create project class
             new_cls = ProjectClass(

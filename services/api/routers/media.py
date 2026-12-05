@@ -1,11 +1,12 @@
 import asyncio
+import json
 import os
 from pathlib import Path
 import uuid
 from typing import Annotated, List
 from xml.etree.ElementTree import ParseError
 from PIL import Image
-from fastapi import APIRouter, Body, Depends, Header, HTTPException, Response, UploadFile, File, status
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Response, UploadFile, File, Form, status
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -354,12 +355,40 @@ async def export_dataset(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported export format")
 
 
+@router.post("/projects/{project_id}/media/{media_id}/import-annotations/preview")
+async def preview_media_annotations(
+    project_id: str,
+    media_id: str,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+):
+    from services.api.services.annotation_import_service import preview_external_annotations
+
+    limit = 16 * 1024**2
+    content_bytes = await file.read(limit + 1)
+    if len(content_bytes) > limit:
+        raise HTTPException(413, "Choose an annotation file no larger than 16 MiB.")
+    try:
+        raw_text = content_bytes.decode("utf-8-sig")
+        report = await preview_external_annotations(project_id, media_id, raw_text, db)
+        report["revision"] = annotation_revision(await _annotation_rows(media_id, db))
+        return report
+    except HTTPException:
+        await db.rollback()
+        raise
+    except (UnicodeError, ParseError, KeyError, AttributeError, ValueError, TypeError, ArithmeticError, RecursionError) as exc:
+        await db.rollback()
+        raise HTTPException(422, "The file contains invalid or unsupported annotations. Check its format, labels, and geometry.") from exc
+
+
 @router.post("/projects/{project_id}/media/{media_id}/import-annotations")
 async def import_media_annotations(
     project_id: str,
     media_id: str,
     file: UploadFile = File(...),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    mapping: str = Form("{}"),
+    revision: str | None = Form(None),
 ):
     """Import external annotations (Pascal VOC XML, CVAT XML, LabelMe JSON) into a media asset."""
     from services.api.services.annotation_import_service import import_annotations_to_media
@@ -371,11 +400,22 @@ async def import_media_annotations(
 
     try:
         raw_text = content_bytes.decode("utf-8-sig")
+        destinations = json.loads(mapping)
+        if not isinstance(destinations, dict) or any(
+            value is not None and not isinstance(value, str)
+            for value in destinations.values()
+        ):
+            raise ValueError("Map each external label to a project label or skip it.")
+        if revision is not None:
+            current_revision = annotation_revision(await _annotation_rows(media_id, db))
+            if revision != current_revision:
+                raise HTTPException(409, "Annotations changed after the import preview. Preview the file again.")
         count, new_classes = await import_annotations_to_media(
             project_id=project_id,
             media_id=media_id,
             raw_content=raw_text,
             db=db,
+            mapping=destinations if mapping != "{}" else None,
         )
         return {
             "status": "success",

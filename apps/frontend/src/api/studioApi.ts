@@ -189,6 +189,58 @@ export async function importExternalAnnotations(projectId: string, mediaId: stri
   );
 }
 
+export interface AnnotationImportCategory {
+  name: string;
+  class_id: string | null;
+  count: number;
+}
+
+export interface AnnotationImportShape {
+  index: number;
+  class_name: string;
+  class_id: string | null;
+  annotation_type: string;
+  bbox: { x: number; y: number; w: number; h: number };
+  area: number;
+  status: 'mapped' | 'new_label';
+}
+
+export interface AnnotationImportPreview {
+  format: string;
+  media_id: string;
+  categories: AnnotationImportCategory[];
+  shapes: AnnotationImportShape[];
+  losses: { index: number; reason: string }[];
+  ready: number;
+  revision: string;
+}
+
+export async function previewExternalAnnotations(projectId: string, mediaId: string, file: File) {
+  const fd = new FormData();
+  fd.append('file', file);
+  return req<AnnotationImportPreview>(
+    `/projects/${projectId}/media/${mediaId}/import-annotations/preview`,
+    { method: 'POST', body: fd },
+  );
+}
+
+export async function applyExternalAnnotations(
+  projectId: string,
+  mediaId: string,
+  file: File,
+  mapping: Record<string, string | null>,
+  revision: string,
+) {
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('mapping', JSON.stringify(mapping));
+  fd.append('revision', revision);
+  return req<{ status: string; imported_annotations: number; new_classes_created: string[] }>(
+    `/projects/${projectId}/media/${mediaId}/import-annotations`,
+    { method: 'POST', body: fd },
+  );
+}
+
 export const inferStoredMediaSliced = (
   mediaId: string, sliceW = 640, sliceH = 640, overlap = 0.2, modelVersionId?: string
 ) =>

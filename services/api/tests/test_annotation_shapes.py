@@ -77,6 +77,54 @@ async def test_shapes_persist_and_round_trip_through_labelme(client):
 
 
 @pytest.mark.asyncio
+async def test_external_annotation_import_previews_maps_and_checks_stale_revision(client):
+    project = await _make_project(client)
+    project_id = project["id"]
+    media, = await _upload(client, project_id, 1)
+    document = {
+        "version": "5.0.0",
+        "flags": {},
+        "shapes": [
+            {"label": project["classes"][0]["name"], "shape_type": "rectangle",
+             "points": [[10, 10], [40, 30]], "flags": {}, "group_id": None},
+            {"label": "new-sign", "shape_type": "polygon",
+             "points": [[50, 20], [70, 20], [60, 40]], "flags": {}, "group_id": None},
+        ],
+        "imageData": None,
+        "imagePath": "test.png",
+        "imageWidth": 160,
+        "imageHeight": 120,
+    }
+    preview = await client.post(
+        f"/projects/{project_id}/media/{media['id']}/import-annotations/preview",
+        files={"file": ("labels.json", json.dumps(document), "application/json")},
+    )
+    assert preview.status_code == 200, preview.text
+    report = preview.json()
+    assert report["format"] == "labelme"
+    assert report["ready"] == 2
+    assert report["categories"][0]["class_id"] == project["classes"][0]["id"]
+    assert report["categories"][1]["class_id"] is None
+    assert report["losses"][0]["reason"].startswith("A new project")
+
+    mapping = {project["classes"][0]["name"]: project["classes"][0]["id"], "new-sign": None}
+    applied = await client.post(
+        f"/projects/{project_id}/media/{media['id']}/import-annotations",
+        files={"file": ("labels.json", json.dumps(document), "application/json")},
+        data={"mapping": json.dumps(mapping), "revision": report["revision"]},
+    )
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["imported_annotations"] == 1
+    assert applied.json()["new_classes_created"] == []
+    stale = await client.post(
+        f"/projects/{project_id}/media/{media['id']}/import-annotations",
+        files={"file": ("labels.json", json.dumps(document), "application/json")},
+        data={"mapping": json.dumps(mapping), "revision": report["revision"]},
+    )
+    assert stale.status_code == 409
+
+
+@pytest.mark.asyncio
 async def test_invalid_shape_updates_leave_previous_revision_intact(client):
     project = await _make_project(client)
     media, = await _upload(client, project["id"], 1)
