@@ -43,6 +43,36 @@ export async function createTrainingRun(
   return readApiJson(response);
 }
 
+export interface TrainingPreflight {
+  project_id: string;
+  mode: 'real' | 'demo';
+  model_variant: string;
+  resolved_config: Record<string, unknown>;
+  dataset_version_id?: string;
+  split_counts: Record<string, number>;
+  image_count: number;
+  estimated_memory_mb: number;
+  assumptions: string;
+  issues: { code: string; message: string }[];
+  ready: boolean;
+}
+
+export async function preflightTraining(projectId: string, data: {
+  name: string;
+  model_variant: string;
+  augmentation_recipe_id?: string;
+  dataset_version_id?: string;
+  config_yaml: string;
+  demo_mode?: boolean;
+}) {
+  const response = await apiFetch(`/projects/${projectId}/training-preflight`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return readApiJson<TrainingPreflight>(response);
+}
+
 export async function fetchTrainingRuns(projectId: string): Promise<TrainingRun[]> {
   const response = await apiFetch(`/projects/${projectId}/training-runs`);
   return readApiJson(response);

@@ -6,6 +6,8 @@ import {
   fetchTrainingRuns,
   cancelTrainingRun,
   subscribeToTrainingMetrics,
+  preflightTraining,
+  type TrainingPreflight,
 } from '@/api/trainingApi';
 import { fetchAugmentationRecipes, AugmentationRecipe } from '@/api/augmentationApi';
 import { DatasetVersions } from '@/components/datasets/DatasetVersions';
@@ -57,6 +59,7 @@ export const TrainingConsoleView: React.FC<TrainingConsoleViewProps> = ({ projec
   const [isConfigValid, setIsConfigValid] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [demoMode, setDemoMode] = useState(false);
+  const [preflight, setPreflight] = useState<TrainingPreflight>();
 
   useEffect(() => {
     setSelectedRunId(undefined);
@@ -139,6 +142,23 @@ export const TrainingConsoleView: React.FC<TrainingConsoleViewProps> = ({ projec
       setConnection,
     );
   }, [activeRunId, streamRetry]);
+
+  const handlePreflight = async () => {
+    if (!projectId || !isConfigValid || !runName.trim()) return;
+    setLaunchError('');
+    try {
+      setPreflight(await preflightTraining(projectId, {
+        name: runName,
+        model_variant: modelVariant,
+        augmentation_recipe_id: selectedRecipeId || undefined,
+        dataset_version_id: selectedVersion?.id || undefined,
+        config_yaml: configYaml,
+        demo_mode: demoMode,
+      }));
+    } catch (cause) {
+      setLaunchError(cause instanceof Error ? cause.message : 'Could not run training preflight.');
+    }
+  };
 
   const handleLaunchRun = async () => {
     if (!projectId || !isConfigValid || !runName.trim() || isSubmitting) {
@@ -305,6 +325,19 @@ export const TrainingConsoleView: React.FC<TrainingConsoleViewProps> = ({ projec
             <input type="checkbox" checked={demoMode} onChange={(event) => setDemoMode(event.target.checked)} />
             Demo training with simulated metrics
           </label>
+          <Button size="sm" variant="outline" onClick={() => void handlePreflight()}
+            disabled={!isConfigValid || !runName.trim()}>
+            Check training preflight
+          </Button>
+          {preflight && (
+            <div role="status" className="rounded border border-slate-700 p-2 text-xs">
+              <p className={preflight.ready ? 'text-emerald-300' : 'text-amber-300'}>
+                {preflight.ready ? 'Preflight ready' : 'Preflight found blockers'}
+              </p>
+              <p>{preflight.image_count} images · estimated memory {preflight.estimated_memory_mb} MB</p>
+              {preflight.issues.map((issue) => <p key={issue.code} className="text-rose-300">{issue.message}</p>)}
+            </div>
+          )}
           <Button
             data-testid="btn-launch-training"
             size="sm"

@@ -99,3 +99,31 @@ async def get_training_snapshot(training_run_id: str, db: AsyncSession) -> Dict[
         }
     return await create_training_snapshot(training_run_id, db)
 
+
+def environment_drift(snapshot: Dict[str, Any]) -> Dict[str, Any]:
+    current_packages = capture_environment_packages()
+    captured_packages = snapshot.get("installed_packages") or {}
+    package_drift = {}
+    for name in sorted(set(captured_packages) | set(current_packages)):
+        before = captured_packages.get(name)
+        after = current_packages.get(name)
+        if before != after:
+            package_drift[name] = {"captured": before, "current": after, "changed": after is not None}
+    current_commit = get_current_git_commit()
+    return {
+        "python": {
+            "captured": snapshot.get("python_version"),
+            "current": sys.version.split()[0],
+            "changed": snapshot.get("python_version") != sys.version.split()[0],
+        },
+        "git_commit": {
+            "captured": snapshot.get("git_commit"),
+            "current": current_commit,
+            "changed": snapshot.get("git_commit") not in (None, current_commit),
+        },
+        "packages": package_drift,
+        "exact_replay_supported": not package_drift and (
+            snapshot.get("python_version") == sys.version.split()[0]
+        ) and snapshot.get("git_commit") in (None, current_commit),
+    }
+

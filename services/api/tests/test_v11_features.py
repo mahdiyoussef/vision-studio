@@ -950,3 +950,41 @@ async def test_independent_review_assignments_submissions_iaa_and_adjudication(c
     assert saved.json()[0]["bbox"] == {"x": 12.0, "y": 12.0, "w": 20.0, "h": 20.0}
 
 
+@pytest.mark.asyncio
+async def test_training_preflight_and_environment_drift(client: AsyncClient, db_session: AsyncSession):
+    proj = Project(user_id="u1", name="Training Preflight", task_type="detection")
+    db_session.add(proj)
+    await db_session.flush()
+    run = TrainingRun(
+        project_id=proj.id,
+        name="Preflight run",
+        config_yaml="epochs: 2\nbatch: 4\nimgsz: 320",
+        status="completed",
+        execution_mode="demo",
+    )
+    db_session.add(run)
+    await db_session.commit()
+
+    preflight = await client.post(
+        f"/projects/{proj.id}/training-preflight",
+        json={
+            "name": "Preflight run",
+            "model_variant": "yolov8n.pt",
+            "config_yaml": "epochs: 2\nbatch: 4\nimgsz: 320",
+            "demo_mode": True,
+        },
+    )
+    assert preflight.status_code == 200, preflight.text
+    report = preflight.json()
+    assert report["ready"] is True
+    assert report["mode"] == "demo"
+    assert report["resolved_config"]["epochs"] == 2
+
+    drift = await client.get(f"/training-runs/{run.id}/environment-drift")
+    assert drift.status_code == 200
+    drift_report = drift.json()
+    assert "python" in drift_report
+    assert "git_commit" in drift_report
+    assert "packages" in drift_report
+
+

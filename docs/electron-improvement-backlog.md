@@ -154,12 +154,14 @@ Ranks combine user impact, severity, dependency order, and implementation effort
     **Proposed change:** Preview resolved config, device/runtime availability, estimated memory, split counts, and missing prerequisites before launch. Depends on task-specific model metadata (#21).
     **Acceptance:** Known missing-runtime/device fixtures are blocked with actionable remedies; estimates display assumptions and do not claim guarantees. Test API preflight and keyboard correction/retry.
     **Effort:** M — hardware-specific memory estimation.
+    **Status — Implemented; targeted checks pass, packaged desktop verification pending:** The Training Console and API now expose resolved config, dataset/split counts, heuristic memory assumptions, runtime availability, and blocker codes before launch. Demo and real modes are distinguished. API and frontend build checks pass; packaged hardware verification remains open.
 
 23. **Feature · P1 — Make experiment replay report dependency drift.**
     **Problem and evidence:** Reproducibility snapshots record package versions and replay uses frozen data and recipe. Package capture skips unavailable modules, and replay checks dataset/recipe validity rather than all environment drift. See [reproducibility_service.py](../services/api/services/reproducibility_service.py) and [training replay route](../services/api/routers/training.py).
     **Proposed change:** Record a complete environment manifest and compare it before replay; distinguish exact replay from best-effort rerun.
     **Acceptance:** Missing or changed dependencies produce a field-level drift report before training; exact mode refuses incompatible environments; captured artifacts remain readable after restart. Test API and migration cases.
     **Effort:** M — lockfile/environment portability.
+    **Status — Implemented; targeted checks pass, packaged desktop verification pending:** Reproducibility snapshots now include Python, git, and package capture, and the replay endpoint reports field-level package/Python/git drift plus exact-replay eligibility. Targeted API tests and the frontend build pass. Packaged exact replay remains open.
 
 24. **Feature · P1 — Make hyperparameter search real and durable.**
     **Problem and evidence:** The current [Optuna service](../services/api/services/optuna_service.py) stores studies in memory, and the route pre-simulates a trial with a fixed metric in [registry.py](../services/api/routers/registry.py).

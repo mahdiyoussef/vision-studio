@@ -368,6 +368,70 @@ async def get_run_reproducibility_snapshot(run_id: str, db: AsyncSession = Depen
     return await get_training_snapshot(run_id, db)
 
 
+@router.get("/training-runs/{run_id}/environment-drift")
+async def get_training_environment_drift(run_id: str, db: AsyncSession = Depends(get_db)):
+    from services.api.services.reproducibility_service import environment_drift, get_training_snapshot
+
+    snapshot = await get_training_snapshot(run_id, db)
+    return environment_drift(snapshot["snapshot_data"])
+
+
+@router.post("/projects/{project_id}/training-preflight")
+async def training_preflight(project_id: str, body: TrainingRunCreate, db: AsyncSession = Depends(get_db)):
+    project = await db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(404, "Project not found.")
+    try:
+        config = validate_training_yaml(body.config_yaml)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+    issues = []
+    snapshot = None
+    if body.dataset_version_id:
+        snapshot = await db.get(DatasetVersion, body.dataset_version_id)
+        if snapshot is None or snapshot.project_id != project_id:
+            issues.append({"code": "dataset_missing", "message": "The selected dataset snapshot is unavailable."})
+        else:
+            try:
+                validate_training_snapshot(snapshot.manifest, snapshot.sha256)
+            except ValueError as error:
+                issues.append({"code": "dataset_invalid", "message": str(error)})
+
+    from services.api.services.yolo_runner import detect_device, is_ultralytics_available
+
+    if not body.demo_mode:
+        if not is_ultralytics_available():
+            issues.append({
+                "code": "runtime_missing",
+                "message": "Install Ultralytics and PyTorch, or launch a demo run.",
+            })
+        device = detect_device(config.get("device", "auto"))
+        if device == "unavailable":
+            issues.append({"code": "device_unavailable", "message": "No supported CPU or accelerator runtime was detected."})
+
+    image_count = len(snapshot.manifest.get("images", [])) if snapshot else 0
+    split_counts = {}
+    if snapshot:
+        split_counts = {
+            split: sum(image.get("split") == split for image in snapshot.manifest.get("images", []))
+            for split in ("train", "val", "holdout")
+        }
+    return {
+        "project_id": project_id,
+        "mode": "demo" if body.demo_mode else "real",
+        "model_variant": body.model_variant,
+        "resolved_config": config,
+        "dataset_version_id": body.dataset_version_id,
+        "split_counts": split_counts,
+        "image_count": image_count,
+        "estimated_memory_mb": max(512, int(config.get("batch", 8)) * int(config.get("imgsz", 640)) * 2),
+        "assumptions": "Memory estimate is heuristic and not a hardware guarantee.",
+        "issues": issues,
+        "ready": not issues,
+    }
+
+
 @router.post("/training-runs/{run_id}/re-run", response_model=TrainingRunResponse, status_code=status.HTTP_201_CREATED)
 async def rerun_from_snapshot(run_id: str, db: AsyncSession = Depends(get_db)):
     """Exact experiment replay using captured configuration snapshot."""
