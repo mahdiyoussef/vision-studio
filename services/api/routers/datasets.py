@@ -4,12 +4,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from services.api.database import get_db
-from services.api.models import DatasetVersion, Project
-from services.api.schemas import DatasetVersionCreate, DatasetVersionResponse
+from services.api.models import DatasetSlice, DatasetVersion, Project
+from services.api.schemas import (
+    DatasetSliceCreate,
+    DatasetSliceResponse,
+    DatasetVersionCreate,
+    DatasetVersionResponse,
+)
 from services.api.services.dataset_version_service import (
     create_dataset_version,
     restore_dataset_version,
     diff_dataset_versions,
+    dataset_slice_hash,
+    filter_dataset_slice,
 )
 
 router = APIRouter(tags=["Dataset Versions"])
@@ -63,6 +70,87 @@ async def restore_version(version_id: str, db: AsyncSession = Depends(get_db)):
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     return DatasetVersionResponse.model_validate(row)
+
+
+@router.post("/projects/{project_id}/dataset-versions/{version_id}/slices", response_model=DatasetSliceResponse)
+async def create_dataset_slice(
+    project_id: str,
+    version_id: str,
+    body: DatasetSliceCreate,
+    db: AsyncSession = Depends(get_db),
+):
+    version = await db.get(DatasetVersion, version_id)
+    if version is None or version.project_id != project_id:
+        raise HTTPException(404, "Dataset version not found in this project.")
+    filters = body.model_dump(exclude={"name"}, exclude_none=True)
+    media_ids = filter_dataset_slice(version.manifest, filters)
+    if not media_ids:
+        raise HTTPException(422, "This filter matches no images in the snapshot.")
+    canonical_hash = dataset_slice_hash(version_id, filters, media_ids)
+    existing = await db.scalar(
+        select(DatasetSlice).where(
+            DatasetSlice.project_id == project_id,
+            DatasetSlice.dataset_version_id == version_id,
+            DatasetSlice.sha256 == canonical_hash,
+        )
+    )
+    if existing is not None:
+        await db.commit()
+        return existing
+    slice_row = DatasetSlice(
+        project_id=project_id,
+        dataset_version_id=version_id,
+        name=body.name,
+        filters=filters,
+        media_ids=media_ids,
+        sha256=canonical_hash,
+    )
+    db.add(slice_row)
+    await db.commit()
+    await db.refresh(slice_row)
+    return slice_row
+
+
+@router.get("/projects/{project_id}/dataset-slices", response_model=List[DatasetSliceResponse])
+async def list_dataset_slices(project_id: str, db: AsyncSession = Depends(get_db)):
+    if await db.scalar(select(Project.id).where(Project.id == project_id)) is None:
+        raise HTTPException(404, "Project not found.")
+    rows = (await db.scalars(
+        select(DatasetSlice)
+        .where(DatasetSlice.project_id == project_id)
+        .order_by(DatasetSlice.created_at.desc(), DatasetSlice.id.desc())
+    )).all()
+    return rows
+
+
+@router.get("/dataset-slices/{slice_id}/membership")
+async def dataset_slice_membership(slice_id: str, db: AsyncSession = Depends(get_db)):
+    slice_row = await db.get(DatasetSlice, slice_id)
+    if slice_row is None:
+        raise HTTPException(404, "Dataset slice not found.")
+    current = await db.get(DatasetVersion, slice_row.dataset_version_id)
+    if current is None:
+        raise HTTPException(404, "The slice's dataset version is unavailable.")
+    newest = await db.scalar(
+        select(DatasetVersion)
+        .where(DatasetVersion.project_id == slice_row.project_id)
+        .order_by(DatasetVersion.version.desc())
+        .limit(1)
+    )
+    current_ids = set(filter_dataset_slice(current.manifest, slice_row.filters))
+    newest_ids = set(filter_dataset_slice(newest.manifest, slice_row.filters)) if newest else set()
+    return {
+        "slice_id": slice_row.id,
+        "name": slice_row.name,
+        "base_version_id": current.id,
+        "base_version": current.version,
+        "newest_version_id": newest.id if newest else None,
+        "newest_version": newest.version if newest else None,
+        "base_media_ids": sorted(current_ids),
+        "newest_media_ids": sorted(newest_ids),
+        "added_media_ids": sorted(newest_ids - current_ids),
+        "removed_media_ids": sorted(current_ids - newest_ids),
+    }
 
 
 @router.get("/dataset-versions/{v1_id}/diff/{v2_id}")

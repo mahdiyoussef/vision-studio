@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 from typing import Optional
+import hashlib
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -19,6 +20,63 @@ os.makedirs(VERSIONS_DIR, exist_ok=True)
 
 
 SNAPSHOT_BLOBS = Path(VERSIONS_DIR, "images")
+
+
+def filter_dataset_slice(manifest: dict, filters: dict) -> list[str]:
+    categories = {
+        row["id"]: row["name"].casefold()
+        for row in manifest.get("categories", [])
+    }
+    selected = set()
+    split = filters.get("split")
+    capture_group = (filters.get("capture_group") or "").casefold() or None
+    class_names = {str(name).casefold() for name in filters.get("class_names", [])}
+    object_size = filters.get("object_size")
+
+    annotations_by_image = {}
+    for annotation in manifest.get("annotations", []):
+        image_id = annotation.get("image_id")
+        annotations_by_image.setdefault(image_id, []).append(annotation)
+
+    for image in manifest.get("images", []):
+        if split and image.get("split") != split:
+            continue
+        if capture_group and str(image.get("capture_group") or "").casefold() != capture_group:
+            continue
+        annotations = annotations_by_image.get(image.get("id"), [])
+        if class_names:
+            labels = {categories.get(annotation.get("category_id"), "") for annotation in annotations}
+            if not labels.intersection(class_names):
+                continue
+        if object_size:
+            areas = []
+            for annotation in annotations:
+                if isinstance(annotation.get("area"), (int, float)):
+                    areas.append(float(annotation["area"]))
+                elif isinstance(annotation.get("bbox"), list) and len(annotation["bbox"]) == 4:
+                    areas.append(abs(float(annotation["bbox"][2]) * float(annotation["bbox"][3])))
+            if object_size == "small":
+                matches = any(area < 32 ** 2 for area in areas)
+            elif object_size == "medium":
+                matches = any(32 ** 2 <= area < 96 ** 2 for area in areas)
+            else:
+                matches = any(area >= 96 ** 2 for area in areas)
+            if not matches:
+                continue
+        media_id = image.get("media_id")
+        if media_id:
+            selected.add(media_id)
+    return sorted(selected)
+
+
+def dataset_slice_hash(dataset_version_id: str, filters: dict, media_ids: list[str]) -> str:
+    canonical = json.dumps(
+        [dataset_version_id, filters, sorted(media_ids)],
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
 
 
 async def create_dataset_version(

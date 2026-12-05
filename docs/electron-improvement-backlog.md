@@ -133,6 +133,7 @@ Ranks combine user impact, severity, dependency order, and implementation effort
     **Proposed change:** Save deterministic filters over a snapshot and reuse them in Dataset Doctor, evaluation, and review queues. Depends on immutable manifests (#2).
     **Acceptance:** A saved slice returns identical IDs on the same snapshot; it reports changed membership on a newer snapshot; keyboard users can inspect and export a slice. Test filtering and cross-screen integration.
     **Effort:** M — a stable filter schema across task types.
+    **Status — Implemented; targeted checks pass, packaged desktop verification pending:** Snapshot-based slices persist deterministic split, capture-group, class, and object-size filters plus stable media IDs and a canonical digest. Membership reports base/newest/added/removed IDs and the UI exports membership JSON. API and renderer tests pass; packaged cross-screen navigation remains open.
 
 20. **Feature · P1 — Compare seeded augmentation outputs and label survival.**
     **Problem and evidence:** Seeded batch previews and class survival counts exist, and training pins a recipe version; the remaining roadmap check is packaged verification with real geometries. See [augmentation routes](../services/api/routers/augmentation.py) and [augmentation tests](../services/api/tests/test_augmentation_api.py).

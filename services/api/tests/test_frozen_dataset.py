@@ -198,6 +198,91 @@ async def test_training_api_excludes_holdout_from_materialized_inputs(client, mo
     }
 
 
+@pytest.mark.asyncio
+async def test_saved_dataset_slice_is_stable_and_reports_new_membership(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(dataset_version_service, "SNAPSHOT_BLOBS", tmp_path / "snapshot-blobs")
+    project = (await client.post("/projects", json={
+        "name": "Dataset slices",
+        "task_type": "detection",
+        "classes": [{"name": "Object"}],
+    })).json()
+    root = f"/projects/{project['id']}"
+    uploaded = await client.post(f"{root}/media", files=[
+        ("files", (f"capture-{index}.png", png_bytes((index * 40, 20, 10)), "image/png"))
+        for index in range(4)
+    ])
+    assert uploaded.status_code == 200, uploaded.text
+    assets = uploaded.json()["media_assets"]
+    for index, asset in enumerate(assets):
+        group = "night" if index < 2 else "day"
+        assert (await client.patch(
+            f"/media/{asset['id']}/capture-group",
+            json={"capture_group": group},
+        )).status_code == 200
+    box = {"x": 5, "y": 10, "w": 20, "h": 10}
+    for asset in assets[:2]:
+        assert (await client.post(
+            f"/media/{asset['id']}/annotations",
+            json=[{"project_class_id": project["classes"][0]["id"],
+                   "bbox": box, "coordinates": box, "area": 200}],
+        )).status_code == 200
+    version = await client.post(f"{root}/dataset-versions", json={
+        "description": "Slice baseline",
+        "train_ratio": 0.5,
+        "holdout_ratio": 0,
+    })
+    assert version.status_code == 201, version.text
+    slice_response = await client.post(
+        f"{root}/dataset-versions/{version.json()['id']}/slices",
+        json={
+            "name": "Night small objects",
+            "capture_group": "night",
+            "class_names": ["Object"],
+            "object_size": "small",
+        },
+    )
+    assert slice_response.status_code == 200, slice_response.text
+    saved = slice_response.json()
+    assert set(saved["media_ids"]) == {assets[0]["id"], assets[1]["id"]}
+    assert (await client.post(
+        f"{root}/dataset-versions/{version.json()['id']}/slices",
+        json={
+            "name": "Night small objects",
+            "capture_group": "night",
+            "class_names": ["Object"],
+            "object_size": "small",
+        },
+    )).json()["id"] == saved["id"]
+
+    added = await client.post(f"{root}/media", files=[
+        ("files", ("night-added.png", png_bytes("purple"), "image/png")),
+    ])
+    assert added.status_code == 200
+    night_added = added.json()["media_assets"][0]
+    assert (await client.patch(
+        f"/media/{night_added['id']}/capture-group",
+        json={"capture_group": "night"},
+    )).status_code == 200
+    assert (await client.post(
+        f"/media/{night_added['id']}/annotations",
+        json=[{"project_class_id": project["classes"][0]["id"],
+               "bbox": box, "coordinates": box, "area": 200}],
+    )).status_code == 200
+    newer = await client.post(f"{root}/dataset-versions", json={
+        "description": "Slice newer",
+        "train_ratio": 0.5,
+        "holdout_ratio": 0,
+    })
+    assert newer.status_code == 201, newer.text
+    membership = await client.get(f"/dataset-slices/{saved['id']}/membership")
+    assert membership.status_code == 200, membership.text
+    report = membership.json()
+    assert set(report["base_media_ids"]) == {assets[0]["id"], assets[1]["id"]}
+    assert set(report["newest_media_ids"]) == {assets[0]["id"], assets[1]["id"], night_added["id"]}
+    assert set(report["added_media_ids"]) == {night_added["id"]}
+    assert report["removed_media_ids"] == []
+
+
 def test_snapshot_groups_capture_sequences_transitively(tmp_path):
     inputs = [("red", "sequence A"), ("blue", "sequence a"), ("blue", "sequence B"), ("green", None)]
     rows = []

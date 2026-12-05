@@ -14,6 +14,51 @@ export const createDatasetVersion = (pid: string, description?: string, train_ra
     method: 'POST', body: JSON.stringify({ description, train_ratio, holdout_ratio }),
   });
 
+export interface DatasetSlice {
+  id: string;
+  project_id: string;
+  dataset_version_id: string;
+  name: string;
+  filters: {
+    split?: 'train' | 'val' | 'holdout';
+    capture_group?: string;
+    class_names?: string[];
+    object_size?: 'small' | 'medium' | 'large';
+  };
+  media_ids: string[];
+  sha256: string;
+  created_at: string;
+}
+
+export interface DatasetSliceMembership {
+  slice_id: string;
+  name: string;
+  base_version_id: string;
+  base_version: number;
+  newest_version_id: string | null;
+  newest_version: number | null;
+  base_media_ids: string[];
+  newest_media_ids: string[];
+  added_media_ids: string[];
+  removed_media_ids: string[];
+}
+
+export const createDatasetSlice = (
+  projectId: string,
+  versionId: string,
+  input: { name: string; split?: string; capture_group?: string; class_names?: string[]; object_size?: string },
+) =>
+  req<DatasetSlice>(`/projects/${projectId}/dataset-versions/${versionId}/slices`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+
+export const fetchDatasetSlices = (projectId: string) =>
+  req<DatasetSlice[]>(`/projects/${projectId}/dataset-slices`);
+
+export const fetchDatasetSliceMembership = (sliceId: string) =>
+  req<DatasetSliceMembership>(`/dataset-slices/${sliceId}/membership`);
+
 // --- Training presets + compare ---
 export const fetchTrainingPresets = () => req<{ name: string; config: any; yaml: string }[]>(`/training/presets`);
 export interface RunCompare { runs: any[]; param_keys: string[]; metric_keys: string[] }
