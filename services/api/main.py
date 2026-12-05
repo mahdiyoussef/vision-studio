@@ -7,11 +7,11 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlalchemy import inspect, text
 from services.api.config import settings
 from services.api.database import engine, Base
-from services.api.desktop_catalog import LINT_COLUMNS, TRAINING_JOB_COLUMNS
+from services.api.desktop_catalog import LINT_COLUMNS, TRAINING_JOB_COLUMNS, WORKFLOW_COLUMNS
 from services.api.errors import RequestErrors, http_exception, validation_exception
 from services.api.services.training_service import training_queue
 from services.api.routers import projects, media, augmentation, training, datasets, registry, auto_label, health, inference, exports, system, cvat, imports
-from services.api.routers import coco_import, geoai, inference_jobs
+from services.api.routers import coco_import, dataset_doctor, geoai, inference_jobs
 
 
 @asynccontextmanager
@@ -23,6 +23,7 @@ async def lifespan(app: FastAPI):
         await conn.run_sync(ensure_training_job_columns)
         await conn.run_sync(ensure_capture_group_column)
         await conn.run_sync(ensure_lint_columns)
+        await conn.run_sync(ensure_workflow_columns)
     async with training_queue():
         yield
 
@@ -53,6 +54,13 @@ def ensure_lint_columns(connection):
     for name, definition in LINT_COLUMNS.items():
         if name not in columns:
             connection.execute(text(f"ALTER TABLE lint_flags ADD COLUMN {name} {definition}"))
+
+
+def ensure_workflow_columns(connection):
+    inspector = inspect(connection)
+    for table, (name, definition) in WORKFLOW_COLUMNS.items():
+        if name not in {column["name"] for column in inspector.get_columns(table)}:
+            connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {definition}"))
 
 
 app = FastAPI(
@@ -92,6 +100,7 @@ app.include_router(imports.router)
 app.include_router(coco_import.router)
 app.include_router(inference_jobs.router)
 app.include_router(geoai.router)
+app.include_router(dataset_doctor.router)
 
 
 @app.get("/health", tags=["System"])

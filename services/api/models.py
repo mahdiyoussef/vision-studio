@@ -32,6 +32,7 @@ class Project(Base):
     user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     task_type: Mapped[str] = mapped_column(String(50), nullable=False, default="detection")
+    recipe_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
@@ -103,6 +104,7 @@ class MediaGeoReference(Base):
     south: Mapped[float] = mapped_column()
     east: Mapped[float] = mapped_column()
     north: Mapped[float] = mapped_column()
+    source_metadata: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
 
 
 class Annotation(Base):
@@ -129,6 +131,7 @@ class MediaImportSession(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
     project_id: Mapped[str] = mapped_column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     entries: Mapped[list] = mapped_column(JSON, nullable=False)
+    receipt: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
 
 

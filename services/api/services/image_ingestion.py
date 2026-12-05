@@ -78,10 +78,22 @@ def _relative_name(raw: str) -> PurePosixPath | None:
     return path
 
 
-def staged_preview(files: list[tuple[str, object]], directory: Path, project_id: str):
+def manifest_path(raw: str) -> str:
+    path = _relative_name(raw)
+    if path is None or not path.name or any(ord(char) < 32 for char in raw):
+        raise ValueError("Use relative image paths in the manifest.")
+    return path.as_posix()
+
+
+def file_checksum(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def staged_preview(files: list[tuple[str, object, int | None]], directory: Path, project_id: str):
     entries = []
     consumed = 0
-    seen = set()
+    seen = {}
     directory.mkdir(parents=True, exist_ok=False)
 
     def reserve(name: str, stream, size: int | None = None, unsafe=False):
@@ -90,6 +102,8 @@ def staged_preview(files: list[tuple[str, object]], directory: Path, project_id:
             raise ValueError("Import up to 1,000 files at a time.")
         relative = _relative_name(name)
         row = {"name": name, "status": "skipped"}
+        if size is not None:
+            row["byte_size"] = size
         entries.append(row)
         if unsafe or relative is None:
             row["reason"] = "Unsafe archive entry."
@@ -105,13 +119,15 @@ def staged_preview(files: list[tuple[str, object]], directory: Path, project_id:
         try:
             sha256, size = _stage_file(stream, path, MAX_BATCH_BYTES - consumed)
             consumed += size
+            row.update(sha256=sha256, byte_size=size)
             if sha256 in seen:
-                row.update(status="duplicate", reason="Identical image in this import.")
+                row.update(status="duplicate", reason="Identical image in this import.", media_id=seen[sha256])
                 return
             width, height, suffix, mime, orientation = normalize_image(path)
-            seen.add(sha256)
             media_id = str(uuid5(NAMESPACE_URL, f"visionstudio/import/{project_id}/{sha256}"))
-            row.update(status="ready", media_id=media_id, sha256=sha256, width=width, height=height,
+            seen[sha256] = media_id
+            row.update(status="ready", media_id=media_id, stored_sha256=file_checksum(path) if orientation in range(2, 9) else sha256,
+                       width=width, height=height,
                        filename=relative.name, orientation=orientation, mime_type=mime,
                        suffix=suffix, staged_name=path.name)
         except (OSError, ValueError, OverflowError, BadZipFile, Image.DecompressionBombError) as error:
@@ -121,27 +137,27 @@ def staged_preview(files: list[tuple[str, object]], directory: Path, project_id:
                 path.unlink(missing_ok=True)
 
     try:
-        for filename, stream in files:
+        for filename, stream, size in files:
             if filename.lower().endswith(".zip"):
                 with ZipFile(stream) as archive:
                     for item in archive.infolist():
                         if item.is_dir():
                             continue
                         if S_ISLNK(item.external_attr >> 16) or _relative_name(item.filename) is None:
-                            reserve(item.filename, None, unsafe=True)
+                            reserve(item.filename, None, item.file_size, unsafe=True)
                         elif item.flag_bits & 1:
                             if len(entries) >= MAX_FILES:
                                 raise ValueError("Import up to 1,000 files at a time.")
-                            entries.append({"name": item.filename, "status": "skipped", "reason": "Encrypted archive entry."})
+                            entries.append({"name": item.filename, "status": "skipped", "reason": "Encrypted archive entry.", "byte_size": item.file_size})
                         else:
                             try:
                                 with archive.open(item) as entry:
                                     reserve(item.filename, entry, item.file_size)
                             except BadZipFile:
                                 if len(entries) < MAX_FILES:
-                                    entries.append({"name": item.filename, "status": "skipped", "reason": "Corrupt archive entry."})
+                                    entries.append({"name": item.filename, "status": "skipped", "reason": "Corrupt archive entry.", "byte_size": item.file_size})
             else:
-                reserve(filename, stream)
+                reserve(filename, stream, size)
     except Exception:
         shutil.rmtree(directory, ignore_errors=True)
         raise

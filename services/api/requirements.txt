@@ -15,6 +15,7 @@ mypy>=1.12.0
 pyyaml>=6.0
 pillow>=10.0
 numpy>=1.26
+rasterio==1.4.4; python_version >= "3.11"
 # Optional heavy deps (gracefully degraded when absent):
 # ultralytics>=8.0  # real YOLO training/inference; sim fallback used in CI
 # torch --index-url https://download.pytorch.org/whl/cpu

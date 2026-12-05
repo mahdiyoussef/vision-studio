@@ -161,9 +161,16 @@ class ReproducibilitySnapshotResponse(BaseModel):
 # --- v1.1 Feature Schemas ---
 
 
+ProjectRecipe = Literal["inspection", "detection", "segmentation", "aerial"]
+RECIPE_TASKS = {
+    "inspection": "detection", "detection": "detection", "segmentation": "segmentation", "aerial": "detection",
+}
+
+
 class ProjectCreate(InputModel):
     name: ProjectName
     task_type: Literal["detection", "segmentation", "classification", "pose", "obb"]
+    recipe_id: ProjectRecipe | None = None
     description: Optional[str] = Field(default=None, max_length=10000)
     classes: List[ProjectClassCreate] = Field(min_length=1, max_length=1000)
 
@@ -187,6 +194,7 @@ class ProjectResponse(BaseModel):
     user_id: str
     name: str
     task_type: str
+    recipe_id: ProjectRecipe | None = None
     description: Optional[str] = None
     classes: List[ProjectClassResponse] = []
     media_count: int = 0

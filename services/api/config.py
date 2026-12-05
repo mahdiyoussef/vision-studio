@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,app://."
     PROJECT_NAME: str = "Vision Studio API"
     VERSION: str = "1.0.0"
+    STAC_CATALOG_URL: str = "https://earth-search.aws.element84.com/v1"
+    STAC_ASSET_HOSTS: str = "sentinel-cogs.s3.us-west-2.amazonaws.com,sentinel-cogs.s3.amazonaws.com"
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

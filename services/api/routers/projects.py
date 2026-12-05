@@ -10,7 +10,7 @@ from services.api.database import get_db
 from services.api.models import Annotation, User, Project, ProjectClass
 from services.api.schemas import (
     ClassRetirementApply, ClassRetirementPlan, ClassRetirementRequest,
-    ProjectClassRename, ProjectClassResponse, ProjectCreate, ProjectUpdate, ProjectResponse,
+    ProjectClassRename, ProjectClassResponse, ProjectCreate, ProjectUpdate, ProjectResponse, RECIPE_TASKS,
 )
 from services.api.services.project_classes import apply_retirement, lock_project, plan_retirement, rename_class
 
@@ -34,6 +34,8 @@ async def create_project(
     project_in: ProjectCreate,
     db: AsyncSession = Depends(get_db)
 ):
+    if project_in.recipe_id and RECIPE_TASKS[project_in.recipe_id] != project_in.task_type:
+        raise HTTPException(422, "Choose the task type supported by this project recipe.")
     user = await get_default_user(db)
 
     # Check for duplicate project name for this user
@@ -50,6 +52,7 @@ async def create_project(
         user_id=user.id,
         name=project_in.name,
         task_type=project_in.task_type,
+        recipe_id=project_in.recipe_id,
         description=project_in.description
     )
     db.add(project)
@@ -70,6 +73,7 @@ async def create_project(
         user_id=project.user_id,
         name=project.name,
         task_type=project.task_type,
+        recipe_id=project.recipe_id,
         description=project.description,
         classes=project.classes,
         media_count=0,
@@ -96,6 +100,7 @@ async def list_projects(db: AsyncSession = Depends(get_db)):
             user_id=p.user_id,
             name=p.name,
             task_type=p.task_type,
+            recipe_id=p.recipe_id,
             description=p.description,
             classes=p.classes,
             media_count=len(p.media_assets),
@@ -123,6 +128,7 @@ async def get_project(project_id: str, db: AsyncSession = Depends(get_db)):
         user_id=project.user_id,
         name=project.name,
         task_type=project.task_type,
+        recipe_id=project.recipe_id,
         description=project.description,
         classes=project.classes,
         media_count=len(project.media_assets),
@@ -188,6 +194,7 @@ async def update_project(
         user_id=project.user_id,
         name=project.name,
         task_type=project.task_type,
+        recipe_id=project.recipe_id,
         description=project.description,
         classes=project.classes,
         media_count=len(project.media_assets),

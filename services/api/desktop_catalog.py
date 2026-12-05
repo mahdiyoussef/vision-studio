@@ -6,7 +6,12 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
+WORKFLOW_COLUMNS = {
+    "projects": ("recipe_id", "VARCHAR(32)"),
+    "media_import_sessions": ("receipt", "JSON"),
+    "media_geo_references": ("source_metadata", "JSON"),
+}
 LINT_COLUMNS = {
     "rule_version": "INTEGER NOT NULL DEFAULT 1",
     "issue_signature": "VARCHAR(64)",
@@ -65,6 +70,9 @@ def prepare_catalog(path: Path) -> None:
             for name, definition in LINT_COLUMNS.items():
                 if name not in lint_columns:
                     db.execute(f"ALTER TABLE lint_flags ADD COLUMN {name} {definition}")
+        for table, (column, definition) in WORKFLOW_COLUMNS.items():
+            if table in tables and column not in {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
         db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         db.commit()
 

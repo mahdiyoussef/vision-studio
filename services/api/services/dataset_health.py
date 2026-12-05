@@ -1,5 +1,4 @@
 """Dataset health analytics: class balance, bbox outliers, duplicates, leakage."""
-import hashlib
 from collections import Counter
 from typing import Dict, List
 from PIL import Image
@@ -11,7 +10,7 @@ from sqlalchemy.orm import selectinload
 from services.api.models import Project, MediaAsset
 
 
-def _phash(image_path: str, hash_size: int = 8) -> str | None:
+def difference_hash(image_path: str, hash_size: int = 8) -> str | None:
     try:
         with Image.open(image_path).convert("L").resize((hash_size + 1, hash_size), Image.BILINEAR) as img:
             px = img.load()
@@ -27,7 +26,7 @@ def _phash(image_path: str, hash_size: int = 8) -> str | None:
 
 def _hamming(a: str, b: str) -> int:
     try:
-        return bin(int(a, 16) ^ int(b, 16)).count("1")
+        return (int(a, 16) ^ int(b, 16)).bit_count()
     except Exception:
         return 999
 
@@ -113,7 +112,7 @@ async def compute_health(project_id: str, db: AsyncSession) -> dict:
     hashes = {}
     dup_pairs = []
     for m in media_list[:2000]:
-        h = _phash(m.file_path)
+        h = difference_hash(m.file_path)
         if not h:
             continue
         for mid, oh in hashes.items():
@@ -127,7 +126,7 @@ async def compute_health(project_id: str, db: AsyncSession) -> dict:
         flags.append({
             "kind": "duplicate",
             "severity": "warning",
-            "message": f"{len(dup_pairs)} near-duplicate image pairs detected (pHash ≤6)",
+            "message": f"{len(dup_pairs)} near-duplicate image pairs detected (dHash ≤6)",
             "details": {"pairs": dup_pairs[:10], "total_pairs": len(dup_pairs)},
         })
 

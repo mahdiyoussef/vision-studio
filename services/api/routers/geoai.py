@@ -1,14 +1,32 @@
-from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field
+import asyncio
+import base64
+import hashlib
+import json
+from datetime import date, datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Annotated
+from uuid import NAMESPACE_URL, uuid4, uuid5
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.api.database import get_db
+from services.api.config import settings
 from services.api.models import MediaAsset, MediaGeoReference, Project
 from services.api.schemas import InputModel
+from services.api.services.image_ingestion import MAX_IMAGE_BYTES, UploadTooLarge, copy_upload, file_checksum
 from services.api.services.project_classes import lock_project
+from services.api.services.raster_georeference import RasterUnavailable, prepare_raster
+from services.api.services.stac_catalog import CatalogError, StacCatalog
+from services.api.routers.media import STORAGE_DIR, generate_thumbnail
 
 router = APIRouter(prefix="/projects/{project_id}/geo", tags=["GeoAI"])
+RASTER_TASKS = asyncio.Semaphore(2)
+StacId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,199}$")]
+DateText = Annotated[str, StringConstraints(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")]
 
 
 class GeoBounds(InputModel):
@@ -16,6 +34,7 @@ class GeoBounds(InputModel):
     south: float = Field(ge=-90, le=90)
     east: float = Field(ge=-180, le=180)
     north: float = Field(ge=-90, le=90)
+
 
 class GeoReferenceResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -25,9 +44,17 @@ class GeoReferenceResponse(BaseModel):
     south: float
     east: float
     north: float
+    source_metadata: dict | None = None
 
 
-@router.get("", response_model=list[GeoReferenceResponse])
+def validate_bounds(bounds: GeoBounds):
+    if bounds.west >= bounds.east:
+        raise HTTPException(422, "West must be less than east. Use bounds that do not cross the antimeridian.")
+    if bounds.south >= bounds.north:
+        raise HTTPException(422, "South must be less than north.")
+
+
+@router.get("", response_model=list[GeoReferenceResponse], response_model_exclude_none=True)
 async def list_georeferences(project_id: str, db: AsyncSession = Depends(get_db)):
     if await db.scalar(select(Project.id).where(Project.id == project_id)) is None:
         raise HTTPException(404, "Project not found.")
@@ -53,12 +80,9 @@ async def lock_media(db: AsyncSession, project_id: str, media_id: str):
     return media
 
 
-@router.put("/media/{media_id}", response_model=GeoReferenceResponse)
+@router.put("/media/{media_id}", response_model=GeoReferenceResponse, response_model_exclude_none=True)
 async def set_georeference(project_id: str, media_id: str, bounds: GeoBounds, db: AsyncSession = Depends(get_db)):
-    if bounds.west >= bounds.east:
-        raise HTTPException(422, "West must be less than east. Use bounds that do not cross the antimeridian.")
-    if bounds.south >= bounds.north:
-        raise HTTPException(422, "South must be less than north.")
+    validate_bounds(bounds)
     width, height = await lock_media(db, project_id, media_id)
     if not width or not height:
         raise HTTPException(422, "Import a decoded image with pixel dimensions before placing it on the map.")
@@ -81,3 +105,193 @@ async def remove_georeference(project_id: str, media_id: str, db: AsyncSession =
     await db.execute(delete(MediaGeoReference).where(MediaGeoReference.media_id == media_id))
     await db.commit()
     return Response(status_code=204)
+
+
+def _read_raster(file, world_bytes, epsg, preview):
+    with TemporaryDirectory(prefix="visionstudio-raster-") as directory:
+        source = Path(directory, "source")
+        copy_upload(file, source, MAX_IMAGE_BYTES)
+        raster = prepare_raster(source, world_bytes, epsg, max_edge=600 if preview else 2048)
+        raster.metadata["sha256"] = file_checksum(source)
+        return raster
+
+
+def _place_raster(storage, thumbnail, image):
+    storage.parent.mkdir(parents=True, exist_ok=True)
+    thumbnail.parent.mkdir(parents=True, exist_ok=True)
+    staging = storage.with_suffix(".staging")
+    try:
+        staging.write_bytes(image)
+        generate_thumbnail(str(staging), str(thumbnail))
+        staging.replace(storage)
+    except Exception:
+        thumbnail.unlink(missing_ok=True)
+        raise
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+@router.post("/raster")
+async def import_raster(
+    project_id: str,
+    file: Annotated[UploadFile, File()],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    world_file: Annotated[UploadFile | None, File()] = None,
+    epsg: Annotated[str | None, Form(max_length=32)] = None,
+    preview: bool = True,
+):
+    if await db.scalar(select(Project.id).where(Project.id == project_id)) is None:
+        raise HTTPException(404, "Project not found.")
+    world_bytes = await world_file.read(4097) if world_file is not None else None
+    if world_bytes is not None and len(world_bytes) > 4096:
+        raise HTTPException(422, "Use a world file smaller than 4 KiB.")
+    try:
+        async with RASTER_TASKS:
+            raster = await asyncio.to_thread(_read_raster, file.file, world_bytes, epsg, preview)
+    except UploadTooLarge:
+        raise HTTPException(413, "Raster uploads are limited to 64 MiB.") from None
+    except RasterUnavailable as error:
+        raise HTTPException(503, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    except OSError as error:
+        raise HTTPException(503, "Raster staging storage is unavailable.") from error
+    if preview:
+        return _raster_preview(raster)
+
+    key = json.dumps([project_id, raster.metadata["sha256"], raster.metadata["crs"], raster.metadata["affine"]])
+    filename = Path((file.filename or "raster").replace("\\", "/")).stem
+    filename = "".join(char for char in filename if ord(char) >= 32)[:180] or "raster"
+    return await _publish_raster(project_id, filename, key, raster, db)
+
+
+def _raster_preview(raster):
+    return {
+        "bounds": raster.bounds, "metadata": raster.metadata,
+        "preview_png": base64.b64encode(raster.png).decode("ascii"),
+    }
+
+
+async def _publish_raster(project_id, filename, key, raster, db):
+    media_id = str(uuid5(NAMESPACE_URL, f"visionstudio/raster/{key}"))
+    storage = Path(STORAGE_DIR, project_id, f"{media_id}.png")
+    thumbnail = Path(STORAGE_DIR, "thumbnails", project_id, f"{media_id}.png")
+    published = False
+    try:
+        await lock_project(db, project_id)
+        if await db.get(MediaAsset, media_id) is None:
+            await asyncio.to_thread(_place_raster, storage, thumbnail, raster.png)
+            published = True
+            db.add(MediaAsset(
+                id=media_id, project_id=project_id, filename=f"{filename}.png", file_path=str(storage),
+                thumbnail_path=str(thumbnail), mime_type="image/png", width=raster.width, height=raster.height,
+            ))
+            await db.flush()
+        reference = await db.get(MediaGeoReference, media_id)
+        if reference is None:
+            reference = MediaGeoReference(media_id=media_id, **raster.bounds, source_metadata=raster.metadata)
+            db.add(reference)
+        await db.commit()
+    except Exception as error:
+        try:
+            if published:
+                storage.unlink(missing_ok=True)
+                thumbnail.unlink(missing_ok=True)
+        finally:
+            await db.rollback()
+        if isinstance(error, OSError):
+            raise HTTPException(503, "Could not save the reprojected image in workspace storage.") from error
+        raise
+    return {"media_id": media_id}
+
+
+class StacSearch(InputModel):
+    collection: StacId
+    bounds: GeoBounds
+    start: DateText
+    end: DateText
+    max_cloud: float = Field(default=100, ge=0, le=100)
+
+
+class StacSelection(InputModel):
+    collection: StacId
+    item_id: StacId
+    asset: StacId
+    bounds: GeoBounds
+
+
+def _catalog():
+    return StacCatalog(settings.STAC_CATALOG_URL, settings.STAC_ASSET_HOSTS)
+
+
+async def _require_project(db, project_id):
+    if await db.scalar(select(Project.id).where(Project.id == project_id)) is None:
+        raise HTTPException(404, "Project not found.")
+
+
+@router.post("/stac/search")
+async def search_stac(project_id: str, request: StacSearch, db: AsyncSession = Depends(get_db)):
+    await _require_project(db, project_id)
+    validate_bounds(request.bounds)
+    try:
+        start, end = date.fromisoformat(request.start), date.fromisoformat(request.end)
+        if start > end:
+            raise ValueError
+    except ValueError:
+        raise HTTPException(422, "Enter a valid start date on or before the end date.") from None
+    extent = [request.bounds.west, request.bounds.south, request.bounds.east, request.bounds.north]
+    period = f"{start}T00:00:00Z/{end}T23:59:59Z"
+    try:
+        def search():
+            return _catalog().search(request.collection, extent, period, request.max_cloud)
+
+        return await asyncio.to_thread(search)
+    except CatalogError as error:
+        raise HTTPException(502, str(error)) from error
+
+
+def _read_stac_raster(selection: StacSelection, preview: bool):
+    catalog = _catalog()
+    raw, item = catalog.get_item(selection.collection, selection.item_id)
+    if all(asset["key"] != selection.asset for asset in item["assets"]):
+        raise ValueError("Choose a cloud-optimized image asset from the configured catalog.")
+    url = raw["assets"][selection.asset]["href"]
+    filename = Path(f"{uuid4().hex}.tif")
+
+    def open_range(path, mode="rb"):
+        if Path(path).name != filename.name:
+            raise FileNotFoundError(path)
+        if mode not in {"r", "rb"}:
+            raise OSError("Cloud rasters are read-only.")
+        return catalog.create_reader(url)
+
+    raster = prepare_raster(filename, None, None, 600 if preview else 2048,
+                            opener=open_range, clip=selection.bounds.model_dump())
+    raster.metadata.update(
+        sha256=hashlib.sha256(raster.png).hexdigest(),
+        stac={
+            "catalog": catalog.base, "collection": selection.collection, "item_id": selection.item_id,
+            "asset": selection.asset, "license": item["license"], "footprint": item["footprint"],
+            "datetime": item["datetime"], "retrieved_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    return raster
+
+
+@router.post("/stac/raster")
+async def import_stac_raster(project_id: str, selection: StacSelection, preview: bool = True, db: AsyncSession = Depends(get_db)):
+    await _require_project(db, project_id)
+    validate_bounds(selection.bounds)
+    try:
+        async with RASTER_TASKS:
+            raster = await asyncio.to_thread(_read_stac_raster, selection, preview)
+    except CatalogError as error:
+        raise HTTPException(502, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    except RasterUnavailable as error:
+        raise HTTPException(503, str(error)) from error
+    if preview:
+        return _raster_preview(raster)
+    key = json.dumps([project_id, selection.collection, selection.item_id, selection.asset, raster.bounds, raster.metadata["sha256"]])
+    return await _publish_raster(project_id, selection.item_id[:160], key, raster, db)

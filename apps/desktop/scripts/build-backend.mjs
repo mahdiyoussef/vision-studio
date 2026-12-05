@@ -19,7 +19,8 @@ const hidden = [
 ];
 const excluded = ['torch', 'torchvision', 'ultralytics', 'onnx', 'onnxruntime', 'pytest', 'matplotlib', 'IPython', 'pandas', 'tkinter'];
 const result = spawnSync(python, [
-  '-s', '-m', 'PyInstaller', '--copy-metadata', 'albumentations', '--noconfirm', '--onedir', '--name', 'visionstudio-api',
+  '-s', '-m', 'PyInstaller', '--copy-metadata', 'albumentations', '--collect-all', 'rasterio',
+  '--noconfirm', '--onedir', '--name', 'visionstudio-api',
   '--paths', root, '--distpath', join(build, 'backend'),
   '--specpath', build, '--workpath', join(build, 'pyinstaller'),
   ...hidden.flatMap((module) => ['--hidden-import', module]),

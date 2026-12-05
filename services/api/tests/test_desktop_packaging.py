@@ -27,6 +27,7 @@ def test_upgrades_legacy_catalog_once_and_preserves_the_pre_upgrade_rows(tmp_pat
             CREATE TABLE projects(id TEXT PRIMARY KEY);
             CREATE TABLE project_classes(id TEXT PRIMARY KEY);
             CREATE TABLE media_assets(id TEXT PRIMARY KEY);
+            CREATE TABLE media_import_sessions(id TEXT PRIMARY KEY);
             CREATE TABLE training_runs(id TEXT PRIMARY KEY);
             INSERT INTO training_runs VALUES ('legacy run');
         """)
@@ -36,6 +37,8 @@ def test_upgrades_legacy_catalog_once_and_preserves_the_pre_upgrade_rows(tmp_pat
         assert db.execute("SELECT id, execution_mode FROM training_runs").fetchall() == [
             ("legacy run", "unknown")
         ]
+        assert "recipe_id" in {col[1] for col in db.execute("PRAGMA table_info(projects)")}
+        assert "receipt" in {col[1] for col in db.execute("PRAGMA table_info(media_import_sessions)")}
         assert {col[1] for col in db.execute("PRAGMA table_info(training_runs)")} == {
             "id",
             "execution_mode",
@@ -50,6 +53,7 @@ def test_upgrades_legacy_catalog_once_and_preserves_the_pre_upgrade_rows(tmp_pat
     with closing(sqlite3.connect(backup)) as db:
         assert db.execute("SELECT * FROM training_runs").fetchall() == [("legacy run",)]
         assert db.execute("PRAGMA user_version").fetchone()[0] == 0
+        assert {col[1] for col in db.execute("PRAGMA table_info(projects)")} == {"id"}
 
 
 @pytest.mark.parametrize("pragma", ["application_id=1", f"user_version={SCHEMA_VERSION + 1}"])

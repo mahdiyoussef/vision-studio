@@ -3,15 +3,17 @@
 import asyncio
 import shutil
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import uuid4
 from zipfile import BadZipFile
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from PIL import Image
+from pydantic import Field, StringConstraints, ValidationError
 from services.api.database import get_db
 from services.api.models import MediaAsset, MediaImportSession, Project
-from services.api.services.image_ingestion import staged_preview
+from services.api.schemas import InputModel
+from services.api.services.image_ingestion import MAX_FILES, file_checksum, manifest_path, staged_preview
 from services.api.services.project_classes import lock_project
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +22,67 @@ router = APIRouter(prefix="/projects/{project_id}/imports", tags=["Dataset impor
 STAGING = Path("storage", "imports").resolve()
 STORAGE = Path("storage").resolve()
 BATCH_SIZE = 8
+MANIFEST_LIMIT = 2 * 1024 * 1024
+ReceiptText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+GroupName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+class IntakeHints(InputModel):
+    capture_group: GroupName | None = None
+    split_hint: Literal["train", "validation", "test"] | None = None
+
+
+class IntakeReceipt(IntakeHints):
+    source: ReceiptText | None = None
+    license: ReceiptText | None = None
+
+
+class IntakeManifest(IntakeReceipt):
+    version: Literal[1]
+    files: dict[str, IntakeHints] = Field(default_factory=dict, max_length=MAX_FILES)
+
+
+async def _intake_metadata(receipt: str | None, manifest: UploadFile | None):
+    hints = {}
+    metadata = {}
+    try:
+        if manifest is not None:
+            payload = await manifest.read(MANIFEST_LIMIT + 1)
+            if len(payload) > MANIFEST_LIMIT:
+                raise HTTPException(413, "Use an intake manifest smaller than 2 MiB.")
+            parsed = IntakeManifest.model_validate_json(payload)
+            for filename, item in parsed.files.items():
+                name = manifest_path(filename)
+                if name in hints:
+                    raise ValueError("Use unique relative paths in the intake manifest.")
+                hints[name] = item.model_dump(exclude_none=True)
+            metadata = parsed.model_dump(exclude={"files", "version"}, exclude_none=True)
+        if receipt:
+            metadata.update(IntakeReceipt.model_validate_json(receipt).model_dump(exclude_none=True))
+    except ValidationError:
+        raise HTTPException(
+            422, "Use a version 1 JSON manifest with a files object and valid source, license, capture group, or split hints.",
+        ) from None
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    return metadata, hints
+
+
+def _apply_hints(entries, metadata, hints):
+    defaults = {key: metadata[key] for key in ("capture_group", "split_hint") if key in metadata}
+    unmatched = set(hints)
+    for row in entries:
+        try:
+            path = manifest_path(row["name"])
+        except ValueError:
+            continue
+        unmatched.discard(path)
+        row.update(defaults)
+        row.update(hints.get(path, {}))
+    entries.extend(
+        {"name": name, "status": "skipped", "reason": "Listed in the manifest but missing from the upload.", **hints[name]}
+        for name in sorted(unmatched)
+    )
 
 
 def _report(job: MediaImportSession):
@@ -32,20 +95,25 @@ def _report(job: MediaImportSession):
         "entries": public_entries,
         "remaining": sum(row["status"] == "ready" for row in job.entries),
         "created_at": job.created_at,
+        "receipt": job.receipt,
+        "skipped_bytes": sum(row.get("byte_size", 0) for row in job.entries if row["status"] in {"skipped", "duplicate"}),
     }
 
 
 @router.post("/preview", status_code=201)
 async def import_preview(
-    project_id: str, files: Annotated[list[UploadFile], File()], db: Annotated[AsyncSession, Depends(get_db)],
+    project_id: str, files: Annotated[list[UploadFile], File(min_length=1, max_length=MAX_FILES)],
+    db: Annotated[AsyncSession, Depends(get_db)], receipt: Annotated[str | None, Form(max_length=4096)] = None,
+    manifest: Annotated[UploadFile | None, File()] = None,
 ):
     if await db.scalar(select(Project.id).where(Project.id == project_id)) is None:
         raise HTTPException(404, "Project not found.")
     job_id = str(uuid4())
     directory = STAGING / job_id
+    metadata, hints = await _intake_metadata(receipt, manifest)
     try:
         entries = await asyncio.to_thread(
-            staged_preview, [(file.filename or "", file.file) for file in files], directory, project_id,
+            staged_preview, [(file.filename or "", file.file, file.size) for file in files], directory, project_id,
         )
     except (BadZipFile, OSError, ValueError) as error:
         raise HTTPException(422, "Could not scan this import." if isinstance(error, OSError) else str(error)) from None
@@ -53,10 +121,15 @@ async def import_preview(
         ids = [row["media_id"] for row in entries if row["status"] == "ready"]
         existing = set((await db.scalars(select(MediaAsset.id).where(MediaAsset.id.in_(ids)))).all())
         for row in entries:
-            if row.get("media_id") in existing:
+            if row["status"] == "ready" and row.get("media_id") in existing:
                 row.update(status="duplicate", reason="Identical image already in this project.")
                 (directory / row["staged_name"]).unlink(missing_ok=True)
-        job = MediaImportSession(id=job_id, project_id=project_id, entries=entries)
+        _apply_hints(entries, metadata, hints)
+        filenames = [file.filename or "" for file in files]
+        source_kind = ("manifest" if manifest is not None else "archive" if any(name.lower().endswith(".zip") for name in filenames)
+                       else "folder" if any("/" in name for name in filenames) else "files")
+        job = MediaImportSession(id=job_id, project_id=project_id, entries=entries,
+                                 receipt={"version": 1, "kind": source_kind, **metadata})
         db.add(job)
         await db.commit()
         return _report(job)
@@ -85,10 +158,16 @@ def _place_image(row: dict, source: Path, project_id: str):
     pending = path.with_suffix(".staging")
     try:
         shutil.copyfile(source, pending)
-        pending.replace(path)
-        with Image.open(path) as image:
+        checksum = row.get("stored_sha256")
+        if checksum and file_checksum(pending) != checksum:
+            raise ValueError("Staged bytes changed. Scan the original file again.")
+        with Image.open(pending) as image:
             image.thumbnail((200, 200))
             image.convert("RGBA").save(thumbnail, format="PNG")
+        pending.replace(path)
+    except Exception:
+        thumbnail.unlink(missing_ok=True)
+        raise
     finally:
         pending.unlink(missing_ok=True)
     return path, thumbnail
@@ -96,6 +175,7 @@ def _place_image(row: dict, source: Path, project_id: str):
 
 @router.post("/{session_id}/apply")
 async def apply_import(project_id: str, session_id: str, db: Annotated[AsyncSession, Depends(get_db)]):
+    published = []
     try:
         await lock_project(db, project_id)
         job = await db.scalar(
@@ -114,24 +194,34 @@ async def apply_import(project_id: str, session_id: str, db: Annotated[AsyncSess
             else:
                 try:
                     path, thumbnail = await asyncio.to_thread(_place_image, row, source, project_id)
-                except OSError:
-                    row.update(status="skipped", reason="Could not place the image in workspace storage.")
+                except (FileNotFoundError, ValueError) as error:
+                    row.update(status="skipped", reason=str(error) if isinstance(error, ValueError)
+                               else "Staged image is missing. Scan the original file again.")
+                except OSError as error:
+                    raise HTTPException(503, "Workspace storage is unavailable. Restore access and resume the import.") from error
                 else:
+                    published.extend((path, thumbnail))
                     db.add(MediaAsset(
                         id=row["media_id"], project_id=project_id, filename=row["filename"],
                         file_path=str(path), thumbnail_path=str(thumbnail), mime_type=row["mime_type"],
                         width=row["width"], height=row["height"], annotation_status="unannotated",
+                        capture_group=row.get("capture_group"),
                     ))
                     row["status"] = "imported"
             committed.append(source)
         job.entries = entries
         await db.commit()
-        for file in committed:
+    except Exception:
+        for path in published:
             try:
-                file.unlink(missing_ok=True)
+                path.unlink(missing_ok=True)
             except OSError:
                 pass
-        return _report(job)
-    except Exception:
         await db.rollback()
         raise
+    for file in committed:
+        try:
+            file.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return _report(job)
