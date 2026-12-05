@@ -1,4 +1,4 @@
-import os
+import importlib.util
 from typing import Dict, Any, List
 
 
@@ -93,34 +93,93 @@ python3 infer_sample.py --model {model_name}.{fmt} --image sample.jpg
     def generate_inference_script(preset_id: str) -> str:
         preset = EdgeExportService.get_preset(preset_id)
         fmt = preset["format"]
-
-        return f"""# Auto-generated edge inference script for {preset['target_name']}
-import argparse
+        package = preset["package"]
+        if fmt == "onnx":
+            body = """import argparse
+import importlib.util
 import time
+from pathlib import Path
+
+if importlib.util.find_spec("onnxruntime") is None:
+    raise RuntimeError("ONNX Runtime is unavailable. Install onnxruntime before running this bundle.")
+
+import cv2
 import numpy as np
+import onnxruntime as ort
 
 def run_inference(model_path: str, image_path: str):
-    print(f"Loading {{model_path}} on {preset['device']} ({preset['runtime']})...")
-    # Simulation / starter template for {fmt}
+    model = Path(model_path)
+    image = Path(image_path)
+    if not model.is_file():
+        raise FileNotFoundError(f"Model artifact not found: {model}")
+    if not image.is_file():
+        raise FileNotFoundError(f"Image not found: {image}")
+    pixels = cv2.imread(str(image))
+    if pixels is None:
+        raise ValueError(f"Could not decode image: {image}")
+    session = ort.InferenceSession(str(model), providers=["CPUExecutionProvider"])
+    input_name = session.get_inputs()[0].name
+    shape = session.get_inputs()[0].shape
+    height = int(shape[2]) if len(shape) > 2 and isinstance(shape[2], int) else 640
+    width = int(shape[3]) if len(shape) > 3 and isinstance(shape[3], int) else 640
+    resized = cv2.resize(pixels, (width, height)).astype(np.float32) / 255.0
+    tensor = np.transpose(resized, (2, 0, 1))[None, ...]
     start = time.perf_counter()
-    # Replace with device-specific forward pass:
-    time.sleep(0.015)
+    outputs = session.run(None, {input_name: tensor})
     latency = (time.perf_counter() - start) * 1000.0
-    print(f"Inference complete: {{latency:.2f}} ms")
+    print(f"ONNX inference complete: {latency:.2f} ms; outputs={len(outputs)}")
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model", default="model.onnx")
+    parser.add_argument("--image", required=True)
+    args = parser.parse_args()
+    run_inference(args.model, args.image)
+"""
+        else:
+            body = f"""import argparse
+import importlib.util
+import time
+
+required = "{package}"
+if importlib.util.find_spec(required) is None:
+    raise RuntimeError(
+        "The {preset['target_name']} runtime package '{{required}}' is unavailable. "
+        "This bundle is a deployment configuration, not a simulated execution."
+    )
+
+def run_inference(model_path: str, image_path: str):
+    from pathlib import Path
+    if not Path(model_path).is_file():
+        raise FileNotFoundError(f"Model artifact not found: {{model_path}}")
+    if not Path(image_path).is_file():
+        raise FileNotFoundError(f"Image not found: {{image_path}}")
+    raise RuntimeError(
+        "The target runner is installed but target-specific conversion and launch "
+        "must be completed on {preset['target_name']}; no simulated prediction is produced."
+    )
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", default="model.{fmt}")
-    parser.add_argument("--image", default="sample.jpg")
+    parser.add_argument("--image", required=True)
     args = parser.parse_args()
     run_inference(args.model, args.image)
 """
+        return f"# Auto-generated edge inference script for {preset['target_name']}\n" + body
 
     @staticmethod
     def package_edge_bundle(preset_id: str, model_id: str, model_name: str = "detector") -> Dict[str, Any]:
         preset = EdgeExportService.get_preset(preset_id)
         readme = EdgeExportService.generate_deploy_readme(preset_id, model_name)
         script = EdgeExportService.generate_inference_script(preset_id)
+        package = preset["package"]
+        runtime_available = (
+            importlib.util.find_spec("onnxruntime") is not None
+            if preset["format"] == "onnx"
+            else importlib.util.find_spec(package) is not None
+        )
+        bundle_status = "ready" if runtime_available else "runtime-unavailable"
 
         return {
             "model_id": model_id,
@@ -130,5 +189,5 @@ if __name__ == "__main__":
             "readme_md": readme,
             "infer_script_py": script,
             "config": preset,
-            "bundle_status": "ready",
+            "bundle_status": bundle_status,
         }

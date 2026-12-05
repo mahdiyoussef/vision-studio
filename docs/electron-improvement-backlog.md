@@ -206,6 +206,7 @@ Ranks combine user impact, severity, dependency order, and implementation effort
     **Proposed change:** Make each preset produce a tested target-specific runner or be marked unavailable; include actual model bytes, preprocessing/postprocessing config, and dependency manifest.
     **Acceptance:** On a supported target, clean extraction runs a known sample and matches reference predictions within tolerance; unsupported hardware is never reported as “ready.” Test bundle contents and target integration.
     **Effort:** L — target hardware and runtime availability.
+    **Status — Implemented; targeted checks pass, hardware verification pending:** Edge bundles no longer contain sleep/simulation inference. ONNX bundles run ONNX Runtime on a real model/image when available; unsupported target runtimes report runtime-unavailable. API and renderer tests plus the frontend build pass. Physical target execution remains open.
 
 31. **Feature · P2 — Measure deployment profiles on target hardware.**
     **Problem and evidence:** Current measured ONNX evaluation is CPU-based; edge presets name Jetson, Coral, OpenVINO, and browser targets without actual parity/latency measurements. See [edge presets](../services/api/services/edge_export_service.py).

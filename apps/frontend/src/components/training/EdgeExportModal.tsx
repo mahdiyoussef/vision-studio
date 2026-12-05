@@ -115,8 +115,9 @@ export const EdgeExportModal: React.FC<EdgeExportModalProps> = ({ modelId, onClo
                     <Code className="w-3.5 h-3.5" /> infer_sample.py
                   </button>
                 </div>
-                <div className="flex items-center gap-1 text-xs text-emerald-400">
-                  <CheckCircle2 className="w-4 h-4" /> Bundle Ready
+                <div className={`flex items-center gap-1 text-xs ${bundle.bundle_status === 'ready' ? 'text-emerald-400' : 'text-amber-300'}`}>
+                  <CheckCircle2 className="w-4 h-4" />
+                  {bundle.bundle_status === 'ready' ? 'Runtime ready' : 'Runtime unavailable'}
                 </div>
               </div>
 
