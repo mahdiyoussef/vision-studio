@@ -500,6 +500,55 @@ export const fetchIAAReport = (
     body: JSON.stringify({ annotator_a: annotatorA, annotator_b: annotatorB, iou_threshold: iouThreshold }),
   });
 
+export interface ReviewSubmission {
+  id: string;
+  assignment_id: string;
+  project_id: string;
+  media_id: string;
+  reviewer_name: string;
+  annotation_revision: string;
+  annotations: any[];
+  created_at: string;
+}
+
+export const createReviewAssignment = (projectId: string, mediaId: string, reviewerName: string) =>
+  req(`/projects/${projectId}/review-assignments`, {
+    method: 'POST',
+    body: JSON.stringify({ media_id: mediaId, reviewer_name: reviewerName }),
+  });
+
+export const fetchReviewSubmissions = (projectId: string) =>
+  req<ReviewSubmission[]>(`/projects/${projectId}/review-submissions`);
+
+export const submitReviewAssignment = (
+  projectId: string,
+  assignmentId: string,
+  annotationRevision: string,
+  annotations: any[],
+) =>
+  req<ReviewSubmission>(`/projects/${projectId}/review-assignments/${assignmentId}/submissions`, {
+    method: 'POST',
+    body: JSON.stringify({ annotation_revision: annotationRevision, annotations }),
+  });
+
+export const adjudicateReviewSubmission = (
+  projectId: string,
+  mediaId: string,
+  reviewerName: string,
+  chosenSubmissionId: string,
+  annotationRevision: string,
+  notes?: string,
+) =>
+  req(`/projects/${projectId}/media/${mediaId}/adjudicate`, {
+    method: 'POST',
+    body: JSON.stringify({
+      reviewer_name: reviewerName,
+      chosen_submission_id: chosenSubmissionId,
+      annotation_revision: annotationRevision,
+      notes: notes || undefined,
+    }),
+  });
+
 // --- F13 Model Distillation Pipeline ---
 export interface DistillationResult {
   distillation_id: string;

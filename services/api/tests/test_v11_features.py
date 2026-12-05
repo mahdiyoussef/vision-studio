@@ -1,7 +1,15 @@
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
-from services.api.models import Project, ProjectClass, MediaAsset, Annotation, TrainingRun, AugmentationRecipe, MediaGeoReference
+from services.api.models import (
+    Project,
+    ProjectClass,
+    MediaAsset,
+    Annotation,
+    TrainingRun,
+    AugmentationRecipe,
+    MediaGeoReference,
+)
 from services.api.services.annotation_linter import compute_box_iou, lint_single_annotation
 from services.api.services.metrics_service import calculate_confusion_matrix, compute_pr_curve
 from services.api.services.annotation_import_service import parse_pascal_voc, parse_cvat_xml, parse_labelme_json
@@ -828,5 +836,84 @@ async def test_semantic_search_and_clustering(client: AsyncClient, db_session: A
     assert cluster_res.status_code == 200
     cluster_data = cluster_res.json()
     assert len(cluster_data["clusters"]) >= 1
+
+
+@pytest.mark.asyncio
+async def test_independent_review_assignments_submissions_iaa_and_adjudication(client: AsyncClient, db_session: AsyncSession):
+    proj = Project(user_id="u1", name="Adjudication", task_type="detection")
+    db_session.add(proj)
+    await db_session.flush()
+    cls = ProjectClass(project_id=proj.id, name="car", color="#FF0000")
+    db_session.add(cls)
+    await db_session.flush()
+    media = MediaAsset(project_id=proj.id, filename="review.png", file_path="/tmp/review.png",
+                       width=100, height=100)
+    db_session.add(media)
+    await db_session.commit()
+
+    revision = (await client.get(f"/media/{media.id}/annotations")).headers["ETag"]
+    assignment_a = await client.post(
+        f"/projects/{proj.id}/review-assignments",
+        json={"media_id": media.id, "reviewer_name": "Reviewer A"},
+    )
+    assert assignment_a.status_code == 200, assignment_a.text
+    assignment_b = await client.post(
+        f"/projects/{proj.id}/review-assignments",
+        json={"media_id": media.id, "reviewer_name": "Reviewer B"},
+    )
+    assert assignment_b.status_code == 200
+
+    box_a = {
+        "project_class_id": cls.id,
+        "annotation_type": "box",
+        "coordinates": {"x": 10, "y": 10, "w": 20, "h": 20},
+        "bbox": {"x": 10, "y": 10, "w": 20, "h": 20},
+        "area": 400,
+    }
+    box_b = {
+        **box_a,
+        "coordinates": {"x": 12, "y": 12, "w": 20, "h": 20},
+        "bbox": {"x": 12, "y": 12, "w": 20, "h": 20},
+    }
+    submitted_a = await client.post(
+        f"/projects/{proj.id}/review-assignments/{assignment_a.json()['id']}/submissions",
+        json={"annotation_revision": revision, "annotations": [box_a]},
+    )
+    submitted_b = await client.post(
+        f"/projects/{proj.id}/review-assignments/{assignment_b.json()['id']}/submissions",
+        json={"annotation_revision": revision, "annotations": [box_b]},
+    )
+    assert submitted_a.status_code == 200
+    assert submitted_b.status_code == 200
+
+    duplicate = await client.post(
+        f"/projects/{proj.id}/review-assignments/{assignment_a.json()['id']}/submissions",
+        json={"annotation_revision": revision, "annotations": [box_a]},
+    )
+    assert duplicate.status_code == 409
+
+    iaa = await client.post(
+        f"/projects/{proj.id}/iaa-report",
+        json={"annotator_a": "Reviewer A", "annotator_b": "Reviewer B", "iou_threshold": 0.5},
+    )
+    assert iaa.status_code == 200
+    report = iaa.json()
+    assert report["total_comparisons"] == 1
+    assert report["match_rate"] == 1.0
+    assert report["mean_box_iou"] > 0.5
+
+    adjudicated = await client.post(
+        f"/projects/{proj.id}/media/{media.id}/adjudicate",
+        json={
+            "reviewer_name": "Lead Reviewer",
+            "chosen_submission_id": submitted_b.json()["id"],
+            "annotation_revision": revision,
+            "notes": "Reviewer B geometry is preferred.",
+        },
+    )
+    assert adjudicated.status_code == 200, adjudicated.text
+    saved = await client.get(f"/media/{media.id}/annotations")
+    assert saved.status_code == 200
+    assert saved.json()[0]["bbox"] == {"x": 12.0, "y": 12.0, "w": 20.0, "h": 20.0}
 
 

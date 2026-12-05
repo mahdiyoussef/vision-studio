@@ -36,7 +36,7 @@ For work on the current Electron app, see the [Electron feature backlog](electro
 | 22 | P1 | #26 | ○ | Measured exports and benchmarks | #17, #19 | Exported ONNX output is validated, benchmark metrics link to real runs, and unavailable runtimes report their status. |
 | 23 | P1 | #27 | ○ | Model promotion and rollback | #18, #19, #26 | Failed evaluation gates block promotion. Rollback restores the previous model target and records the decision. |
 | 24 | P2 | #21 | ○ | Active learning queue | #8, #13, #19 | Against random sampling, report holdout quality at equal labeling budgets across seeds. |
-| 25 | P2 | #25 | ○ | Annotator agreement and adjudication | #8, #9 | Hand-calculated fixtures match reported agreement. Keyboard adjudication preserves both source labels. |
+| 25 | P2 | #25 | ◐ | Annotator agreement and adjudication | #8, #9 | Hand-calculated fixtures match reported agreement. Keyboard adjudication preserves both source labels. |
 | 26 | P2 | #22 | ○ | Local image and text retrieval | #3, #16 | A curated retrieval set beats the existing text baseline, and changed model revisions invalidate old embeddings. |
 | 27 | P2 | #20 | ○ | Budgeted hyperparameter search | #16, #17, #18 | A stopped study resumes within its budget without duplicating trials or using the test split. |
 | 28 | P2 | #23 | ○ | Synthetic and rare-class data | #12, #13, #19 | A seed reproduces the batch. Real holdout results show per-class effects of adding synthetic data. |

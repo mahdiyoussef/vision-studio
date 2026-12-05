@@ -1,12 +1,20 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { ReviewQueuePanel } from './ReviewQueuePanel';
-import { fetchMediaReviewHistory, fetchReviewQueue, submitMediaReview } from '@/api/studioApi';
+import {
+  fetchMediaReviewHistory,
+  fetchReviewQueue,
+  fetchReviewSubmissions,
+  submitMediaReview,
+} from '@/api/studioApi';
 
 vi.mock('@/api/studioApi', () => ({
   fetchReviewQueue: vi.fn(),
   fetchMediaReviewHistory: vi.fn(),
   submitMediaReview: vi.fn(),
+  fetchReviewSubmissions: vi.fn(),
+  createReviewAssignment: vi.fn(),
+  adjudicateReviewSubmission: vi.fn(),
 }));
 
 const revision = '"revision"';
@@ -20,6 +28,7 @@ beforeEach(() => {
     { media_id: 'image-2', filename: 'done.png', annotation_status: 'completed', review_status: 'approved' },
   ]);
   vi.mocked(fetchMediaReviewHistory).mockResolvedValue([]);
+  vi.mocked(fetchReviewSubmissions).mockResolvedValue([]);
 });
 
 it('filters and navigates with labeled controls', async () => {

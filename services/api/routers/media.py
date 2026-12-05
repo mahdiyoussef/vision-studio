@@ -10,14 +10,26 @@ from fastapi import APIRouter, Body, Depends, Header, HTTPException, Response, U
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
+from sqlalchemy import delete
 from sqlalchemy.orm import selectinload
 
 from services.api.database import get_db
-from services.api.models import Annotation, AnnotationReviewDecision, MediaAsset, Project, ProjectClass, ReviewRecord
+from services.api.models import (
+    Annotation,
+    AnnotationAdjudication,
+    AnnotationReviewAssignment,
+    AnnotationReviewDecision,
+    AnnotationReviewSubmission,
+    MediaAsset,
+    Project,
+    ProjectClass,
+    ReviewRecord,
+)
 from services.api.schemas import (
     MediaAssetResponse,
     CaptureGroupUpdate,
     AnnotationSave,
+    AnnotationCreate,
     AnnotationResponse,
     BulkUploadReport,
     ExportRequest,
@@ -35,6 +47,11 @@ from services.api.schemas import (
     SyntheticBatchResponse,
     IAAReportRequest,
     IAAReportResponse,
+    ReviewAssignmentCreate,
+    ReviewAssignmentResponse,
+    ReviewSubmissionCreate,
+    ReviewSubmissionResponse,
+    ReviewAdjudicationCreate,
     SemanticSearchRequest,
     SemanticSearchResponse,
     ClusterListResponse,
@@ -540,6 +557,141 @@ async def get_project_review_queue(project_id: str, db: AsyncSession = Depends(g
     return items
 
 
+@router.post("/projects/{project_id}/review-assignments", response_model=ReviewAssignmentResponse)
+async def create_review_assignment(project_id: str, body: ReviewAssignmentCreate, db: AsyncSession = Depends(get_db)):
+    media = await lock_annotation_image(body.media_id, db)
+    if media is None or media.project_id != project_id:
+        raise HTTPException(404, "Media asset not found in this project.")
+    reviewer = body.reviewer_name.strip()
+    existing = await db.scalar(
+        select(AnnotationReviewAssignment).where(
+            AnnotationReviewAssignment.project_id == project_id,
+            AnnotationReviewAssignment.media_id == body.media_id,
+            AnnotationReviewAssignment.reviewer_name == reviewer,
+        )
+    )
+    if existing is not None:
+        raise HTTPException(409, "This reviewer already has an assignment for the image.")
+    assignment = AnnotationReviewAssignment(
+        project_id=project_id,
+        media_id=body.media_id,
+        reviewer_name=reviewer,
+        base_revision=annotation_revision(media.annotations),
+    )
+    db.add(assignment)
+    await db.commit()
+    await db.refresh(assignment)
+    return assignment
+
+
+@router.post(
+    "/projects/{project_id}/review-assignments/{assignment_id}/submissions",
+    response_model=ReviewSubmissionResponse,
+)
+async def submit_review_assignment(
+    project_id: str,
+    assignment_id: str,
+    body: ReviewSubmissionCreate,
+    db: AsyncSession = Depends(get_db),
+):
+    assignment = await db.get(AnnotationReviewAssignment, assignment_id)
+    if assignment is None or assignment.project_id != project_id:
+        raise HTTPException(404, "Review assignment not found.")
+    if assignment.status == "submitted":
+        raise HTTPException(409, "This independent assignment already has a submission.")
+    if body.annotation_revision != assignment.base_revision:
+        raise HTTPException(409, "Submit against the assignment revision only.")
+    submission = AnnotationReviewSubmission(
+        assignment_id=assignment.id,
+        project_id=project_id,
+        media_id=assignment.media_id,
+        reviewer_name=assignment.reviewer_name,
+        annotation_revision=body.annotation_revision,
+        annotations=body.annotations,
+    )
+    assignment.status = "submitted"
+    db.add(submission)
+    await db.commit()
+    await db.refresh(submission)
+    return submission
+
+
+@router.get("/projects/{project_id}/review-submissions")
+async def list_review_submissions(project_id: str, db: AsyncSession = Depends(get_db)):
+    if await db.scalar(select(Project.id).where(Project.id == project_id)) is None:
+        raise HTTPException(404, "Project not found.")
+    submissions = (await db.scalars(
+        select(AnnotationReviewSubmission)
+        .where(AnnotationReviewSubmission.project_id == project_id)
+        .order_by(AnnotationReviewSubmission.created_at.desc(), AnnotationReviewSubmission.id.desc())
+    )).all()
+    return [
+        ReviewSubmissionResponse.model_validate(submission).model_dump()
+        for submission in submissions
+    ]
+
+
+@router.post("/projects/{project_id}/media/{media_id}/adjudicate")
+async def adjudicate_review(
+    project_id: str,
+    media_id: str,
+    body: ReviewAdjudicationCreate,
+    db: AsyncSession = Depends(get_db),
+):
+    media = await lock_annotation_image(media_id, db)
+    if media is None or media.project_id != project_id:
+        raise HTTPException(404, "Media asset not found.")
+    submission = await db.get(AnnotationReviewSubmission, body.chosen_submission_id)
+    if submission is None or submission.project_id != project_id or submission.media_id != media_id:
+        raise HTTPException(404, "Chosen review submission not found for this image.")
+    if submission.annotation_revision != body.annotation_revision:
+        raise HTTPException(409, "The adjudication revision does not match the chosen submission.")
+
+    classes = set((await db.scalars(
+        select(ProjectClass.id).where(ProjectClass.project_id == project_id)
+    )).all())
+    await db.execute(delete(Annotation).where(Annotation.media_id == media_id))
+    for item in submission.annotations:
+        class_id = item.get("project_class_id")
+        annotation_type = item.get("annotation_type", "box")
+        coordinates = item.get("coordinates")
+        bbox = item.get("bbox")
+        if class_id not in classes or not isinstance(coordinates, dict) or not isinstance(bbox, dict):
+            raise HTTPException(422, "The chosen submission contains invalid geometry or labels.")
+        incoming = AnnotationCreate(
+            project_class_id=class_id,
+            annotation_type=annotation_type,
+            coordinates=coordinates,
+            bbox=bbox,
+            area=item.get("area"),
+        )
+        geometry = validated_annotation(incoming, media.width, media.height)
+        db.add(Annotation(media_id=media_id, project_class_id=class_id, annotation_type=annotation_type,
+                         coordinates=geometry["coordinates"], bbox=geometry["bbox"], area=geometry["area"]))
+    await db.flush()
+    adjudication = AnnotationAdjudication(
+        project_id=project_id,
+        media_id=media_id,
+        reviewer_name=body.reviewer_name,
+        chosen_submission_id=submission.id,
+        annotation_revision=annotation_revision(await _annotation_rows(media_id, db)),
+        notes=body.notes,
+    )
+    db.add(adjudication)
+    await db.commit()
+    await db.refresh(adjudication)
+    return {
+        "id": adjudication.id,
+        "project_id": adjudication.project_id,
+        "media_id": adjudication.media_id,
+        "reviewer_name": adjudication.reviewer_name,
+        "chosen_submission_id": adjudication.chosen_submission_id,
+        "annotation_revision": adjudication.annotation_revision,
+        "notes": adjudication.notes,
+        "created_at": adjudication.created_at,
+    }
+
+
 # --- F1: SAM 2 Auto-Segmentation ---
 
 @router.post("/media/{media_id}/sam/predict", response_model=SamPredictResponse)
@@ -798,27 +950,63 @@ async def compute_iaa_report(
         raise HTTPException(status_code=404, detail="Project not found")
 
     iaa = IAAService()
+    submissions = (await db.scalars(
+        select(AnnotationReviewSubmission)
+        .where(
+            AnnotationReviewSubmission.project_id == project_id,
+            AnnotationReviewSubmission.reviewer_name.in_([body.annotator_a, body.annotator_b]),
+        )
+        .order_by(AnnotationReviewSubmission.media_id, AnnotationReviewSubmission.created_at)
+    )).all()
+    by_media_reviewer = {}
+    for submission in submissions:
+        by_media_reviewer.setdefault(submission.media_id, {})[submission.reviewer_name] = submission
 
-    # Synthetic reference test distributions for immediate feedback
-    rater_a = ["car", "pedestrian", "car", "cyclist", "truck", "car"]
-    rater_b = ["car", "pedestrian", "truck", "cyclist", "truck", "car"]
+    rater_a = []
+    rater_b = []
+    det_stats = {"mean_iou": 0.0, "match_rate": 0.0, "matched_pairs": 0}
+    contested = []
+    compared = 0
+    for media_id, reviewers in by_media_reviewer.items():
+        if body.annotator_a not in reviewers or body.annotator_b not in reviewers:
+            continue
+        compared += 1
+        first = reviewers[body.annotator_a].annotations
+        second = reviewers[body.annotator_b].annotations
+        classes_a = [row.get("project_class_id") or "" for row in first]
+        classes_b = [row.get("project_class_id") or "" for row in second]
+        rater_a.extend(classes_a or [""])
+        rater_b.extend(classes_b or [""])
+        current = iaa.compute_pairwise_detection_agreement(
+            [{"bbox": row["bbox"]} for row in first if isinstance(row.get("bbox"), dict)],
+            [{"bbox": row["bbox"]} for row in second if isinstance(row.get("bbox"), dict)],
+            iou_threshold=body.iou_threshold,
+        )
+        det_stats["matched_pairs"] += current["matched_pairs"]
+        det_stats["mean_iou"] = (
+            det_stats["mean_iou"] * (compared - 1) + current["mean_iou"]
+        ) / compared
+        det_stats["match_rate"] = (
+            det_stats["match_rate"] * (compared - 1) + current["match_rate"]
+        ) / compared
+        if current["match_rate"] < 0.75:
+            contested.append({
+                "sample_id": media_id,
+                "agreement_score": current["match_rate"],
+                "reason": f"{current['unmatched_a']} vs {current['unmatched_b']} unmatched annotations",
+            })
 
     kappa = iaa.compute_cohens_kappa(rater_a, rater_b)
-
-    # Pairwise bounding box IoU
-    boxes_a = [{"bbox": {"x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2}}]
-    boxes_b = [{"bbox": {"x": 0.11, "y": 0.11, "w": 0.2, "h": 0.2}}]
-    det_stats = iaa.compute_pairwise_detection_agreement(boxes_a, boxes_b, iou_threshold=body.iou_threshold)
+    det_stats["mean_iou"] = round(det_stats["mean_iou"], 4)
+    det_stats["match_rate"] = round(det_stats["match_rate"], 4)
 
     return IAAReportResponse(
         project_id=project_id,
         cohens_kappa=kappa,
         mean_box_iou=det_stats["mean_iou"],
         match_rate=det_stats["match_rate"],
-        total_comparisons=len(rater_a),
-        most_contested=[
-            {"sample_id": "s1", "agreement_score": 0.65, "reason": "Class disagreement (car vs truck)"}
-        ],
+        total_comparisons=compared,
+        most_contested=sorted(contested, key=lambda row: row["agreement_score"])[:20],
     )
 
 

@@ -397,6 +397,44 @@ class AnnotationReviewDecision(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
 
 
+class AnnotationReviewAssignment(Base):
+    __tablename__ = "annotation_review_assignments"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    media_id: Mapped[str] = mapped_column(String(36), ForeignKey("media_assets.id", ondelete="CASCADE"), nullable=False, index=True)
+    reviewer_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    base_revision: Mapped[str] = mapped_column(String(66), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="assigned")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+
+
+class AnnotationReviewSubmission(Base):
+    __tablename__ = "annotation_review_submissions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    assignment_id: Mapped[str] = mapped_column(String(36), ForeignKey("annotation_review_assignments.id", ondelete="CASCADE"), nullable=False, index=True)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
+    media_id: Mapped[str] = mapped_column(String(36), ForeignKey("media_assets.id", ondelete="CASCADE"), nullable=False)
+    reviewer_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    annotation_revision: Mapped[str] = mapped_column(String(66), nullable=False)
+    annotations: Mapped[list] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+
+
+class AnnotationAdjudication(Base):
+    __tablename__ = "annotation_adjudications"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    media_id: Mapped[str] = mapped_column(String(36), ForeignKey("media_assets.id", ondelete="CASCADE"), nullable=False, index=True)
+    reviewer_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    chosen_submission_id: Mapped[str] = mapped_column(String(36), ForeignKey("annotation_review_submissions.id", ondelete="SET NULL"), nullable=True)
+    annotation_revision: Mapped[str] = mapped_column(String(66), nullable=False)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+
+
 class CameraRecord(Base):
     __tablename__ = "cameras"
 

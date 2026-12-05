@@ -886,6 +886,48 @@ class IAAReportResponse(BaseModel):
     most_contested: List[Dict[str, Any]] = Field(default_factory=list)
 
 
+class ReviewAssignmentCreate(InputModel):
+    media_id: ResourceId
+    reviewer_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+class ReviewAssignmentResponse(BaseModel):
+    id: str
+    project_id: str
+    media_id: str
+    reviewer_name: str
+    base_revision: str
+    status: str
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ReviewSubmissionCreate(InputModel):
+    annotations: List[Dict[str, Any]] = Field(max_length=3000)
+    annotation_revision: str = Field(min_length=1, max_length=66)
+
+
+class ReviewSubmissionResponse(BaseModel):
+    id: str
+    assignment_id: str
+    project_id: str
+    media_id: str
+    reviewer_name: str
+    annotation_revision: str
+    annotations: List[Dict[str, Any]]
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ReviewAdjudicationCreate(InputModel):
+    reviewer_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    chosen_submission_id: ResourceId
+    annotation_revision: str = Field(min_length=1, max_length=66)
+    notes: str | None = Field(default=None, max_length=4000)
+
+
 # --- F13: Model Distillation Schemas ---
 
 class DistillationCreate(InputModel):

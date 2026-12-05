@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
-  fetchMediaReviewHistory, fetchReviewQueue, submitMediaReview,
+  adjudicateReviewSubmission, createReviewAssignment, fetchMediaReviewHistory, fetchReviewQueue,
+  fetchReviewSubmissions, submitMediaReview,
+  type ReviewSubmission,
   type ReviewDecision, type ReviewQueueItem, type ReviewStatus,
 } from '@/api/studioApi';
 import { Button } from '@/components/ui/button';
@@ -33,16 +35,24 @@ export function ReviewQueuePanel({ projectId, mediaId, revision, blocked, canNav
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [submissions, setSubmissions] = useState<ReviewSubmission[]>([]);
+  const [chosenSubmission, setChosenSubmission] = useState('');
+  const [assignmentId, setAssignmentId] = useState('');
 
   useEffect(() => {
     let cancelled = false;
     setError('');
     setLoading(true);
-    void Promise.all([fetchReviewQueue(projectId), fetchMediaReviewHistory(projectId, mediaId)])
-      .then(([queue, decisions]) => {
+    void Promise.all([
+      fetchReviewQueue(projectId),
+      fetchMediaReviewHistory(projectId, mediaId),
+      fetchReviewSubmissions(projectId),
+    ])
+      .then(([queue, decisions, submissions]) => {
         if (cancelled) return;
         setItems(queue);
         setHistory(decisions);
+        setSubmissions(submissions.filter((submission) => submission.media_id === mediaId));
         setHistoryMedia(mediaId);
       })
       .catch(() => { if (!cancelled) setError('Could not load the review queue.'); })
@@ -72,6 +82,48 @@ export function ReviewQueuePanel({ projectId, mediaId, revision, blocked, canNav
       setRefresh((count) => count + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not record the review.');
+    } finally {
+      setSaving(false);
+      onSavingChange?.(false);
+    }
+  };
+
+  const assign = async () => {
+    if (!reviewer.trim() || saving || blocked) return;
+    setSaving(true);
+    onSavingChange?.(true);
+    setError('');
+    try {
+      const assignment = await createReviewAssignment(projectId, mediaId, reviewer.trim()) as { id: string };
+      setAssignmentId(assignment.id);
+      setResult('Independent reviewer assignment saved.');
+      setRefresh((count) => count + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not create the assignment.');
+    } finally {
+      setSaving(false);
+      onSavingChange?.(false);
+    }
+  };
+
+  const adjudicate = async () => {
+    if (!revision || !reviewer.trim() || !chosenSubmission || saving || blocked) return;
+    setSaving(true);
+    onSavingChange?.(true);
+    setError('');
+    try {
+      await adjudicateReviewSubmission(
+        projectId,
+        mediaId,
+        reviewer.trim(),
+        chosenSubmission,
+        revision,
+        notes.trim() || undefined,
+      );
+      setResult('Adjudicated submission saved as the resolved revision.');
+      setRefresh((count) => count + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not adjudicate the submission.');
     } finally {
       setSaving(false);
       onSavingChange?.(false);
@@ -122,6 +174,36 @@ export function ReviewQueuePanel({ projectId, mediaId, revision, blocked, canNav
           <Button size="sm" variant="ghost" disabled={!canReview} onClick={() => void submit('pending')}>Return to queue</Button>
         </div>
         <p role="status" className="text-slate-300">{saving ? 'Recording decision…' : result}</p>
+      </section>
+      <section aria-label="Independent adjudication" className="space-y-2 border-t border-slate-700 pt-3">
+        <h3 className="font-medium text-slate-100">Independent review</h3>
+        <Button size="sm" variant="outline" disabled={!canReview || saving} onClick={() => void assign()}>
+          Assign this image to reviewer
+        </Button>
+        {assignmentId && <p className="break-all text-slate-400">Assignment: {assignmentId}</p>}
+        <label className="block space-y-1 text-slate-300">
+          <span>Choose retained submission</span>
+          <select
+            className={field}
+            value={chosenSubmission}
+            disabled={saving}
+            onChange={(event) => setChosenSubmission(event.target.value)}
+          >
+            <option value="">Select submission</option>
+            {submissions.map((submission) => (
+              <option key={submission.id} value={submission.id}>
+                {submission.reviewer_name} · {submission.annotations.length} shapes
+              </option>
+            ))}
+          </select>
+        </label>
+        <Button
+          size="sm"
+          disabled={!revision || !reviewer.trim() || !chosenSubmission || saving || blocked}
+          onClick={() => void adjudicate()}
+        >
+          Save adjudication
+        </Button>
       </section>
       <section aria-label="Review history" className="space-y-2 border-t border-slate-700 pt-3">
         <h3 className="font-medium text-slate-100">Review history</h3>
