@@ -1,5 +1,14 @@
 # Vision Studio
 
+## Desktop workspace
+
+Vision Studio Desktop includes keyboard-friendly annotation, dataset intake and review, training and inference, and a GeoAI map with local raster and satellite imagery import. The Electron app lives in `apps/desktop` and `apps/frontend`. Its Python API lives in `services/api`.
+
+- [Build and run the desktop app](docs/electron-desktop-install.md)
+- [Desktop roadmap and GeoAI walkthrough](docs/computer-vision-os-roadmap.md)
+
+## Web and edge platform
+
 Vision Studio is a platform designed to make Computer Vision **easy, accessible, and highly configurable**. Whether you are building smart applications, running visual intelligence tasks, or exploring AI, Vision Studio democratizes ML model deployment by abstracting the complexities of inference, hardware, and MLOps.
 
 Unlike legacy hardcoded scripts, Vision Studio is a completely generic platform that can connect to any camera and execute any ML model. It is **100% configurable via a modern Web UI**.

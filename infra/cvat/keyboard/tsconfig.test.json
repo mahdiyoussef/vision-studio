@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "target": "es2022",
+    "skipLibCheck": true,
+    "baseUrl": ".",
+    "paths": {
+      "actions/annotation-actions": ["tests/cvat-fixture.ts"],
+      "cvat-canvas-wrapper": ["tests/cvat-fixture.ts"],
+      "cvat-core-wrapper": ["tests/cvat-fixture.ts"],
+      "cvat-store": ["tests/cvat-fixture.ts"],
+      "reducers": ["tests/cvat-fixture.ts"],
+      "utils/is-able-to-change-frame": ["tests/cvat-fixture.ts"],
+      "utils/redux": ["tests/cvat-fixture.ts"],
+      "react-redux": ["tests/cvat-fixture.ts"]
+    }
+  },
+  "include": ["*.tsx", "keyboard-geometry.ts", "tests/*.tsx", "tests/*.ts"]
+}

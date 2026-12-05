@@ -90,3 +90,14 @@ benchmark/*.log
 sdkmindvision/
 Camera/
 rtdetr-x/
+
+# ---- Desktop workspace ----
+.output/
+*.db
+*.sqlite
+*.sqlite3
+storage/
+out/
+test-results/
+playwright-report/
+/target/

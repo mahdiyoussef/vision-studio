@@ -1,0 +1,184 @@
+"""Capture and materialize the exact dataset used by a real training run."""
+
+import hashlib
+import json
+import os
+import re
+from collections import defaultdict
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+import yaml
+from services.api.services.export_service import format_yolo_box
+
+FORMAT = "visionstudio.frozen-dataset.v1"
+IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
+BLOCK_SIZE = 1024 * 1024
+
+
+def manifest_hash(manifest: dict) -> str:
+    contents = {key: value for key, value in manifest.items() if key != "info"}
+    payload = json.dumps(contents, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _copy_hash(source, target) -> str:
+    digest = hashlib.sha256()
+    while chunk := source.read(BLOCK_SIZE):
+        digest.update(chunk)
+        target.write(chunk)
+    return digest.hexdigest()
+
+
+def _preserve_image(source: Path, blobs: Path) -> str:
+    temporary = None
+    try:
+        with source.open("rb") as image, NamedTemporaryFile(dir=blobs, prefix=".capture-", delete=False) as staging:
+            temporary = Path(staging.name)
+            checksum = _copy_hash(image, staging)
+            if not staging.tell():
+                raise ValueError(f"{source.name} is empty.")
+            staging.flush()
+            os.fsync(staging.fileno())
+        os.replace(temporary, blobs / checksum)
+        return checksum
+    except OSError as error:
+        raise ValueError(f"Could not preserve {source.name} for the dataset snapshot.") from error
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _capture_groups(images: list[dict]) -> list[list[int]]:
+    """Connect explicit sequences and identical bytes, including transitive matches."""
+    parents = list(range(len(images)))
+    seen: dict[tuple[str, str], int] = {}
+
+    def root(index: int) -> int:
+        while index != parents[index]:
+            parents[index] = parents[parents[index]]
+            index = parents[index]
+        return index
+
+    for i, image in enumerate(images):
+        keys = [("sha256", image["sha256"])]
+        if image.get("capture_group"):
+            keys.append(("group", image["capture_group"].casefold()))
+        for key in keys:
+            previous = seen.setdefault(key, i)
+            parents[root(i)] = root(previous)
+
+    groups: dict[int, list[int]] = defaultdict(list)
+    for i in range(len(images)):
+        groups[root(i)].append(i)
+    return sorted(groups.values(), key=lambda group: min(images[i]["sha256"] for i in group))
+
+
+def freeze_dataset(coco: dict, train_ratio: float, blobs: Path) -> dict:
+    blobs.mkdir(parents=True, exist_ok=True)
+    images = []
+    for item in coco["images"]:
+        image = {key: value for key, value in item.items() if key != "source_path"}
+        suffix = Path(image["file_name"]).suffix.lower()
+        if suffix not in IMAGE_SUFFIXES:
+            raise ValueError(f"{image['file_name']} has an unsupported image extension.")
+        images.append({
+            **image,
+            "sha256": _preserve_image(Path(item["source_path"]), blobs),
+            "suffix": suffix,
+        })
+
+    groups = _capture_groups(images)
+    count = min(len(groups) - 1, max(1, int(len(groups) * train_ratio))) if len(groups) > 1 else len(groups)
+    for index, group in enumerate(groups):
+        for image_index in group:
+            images[image_index]["split"] = "train" if index < count else "val"
+    return {**coco, "format": FORMAT, "train_ratio": train_ratio, "images": images}
+
+
+def validate_training_snapshot(manifest: dict, sha256: str):
+    if manifest.get("format") != FORMAT:
+        raise ValueError("This dataset version has no frozen images. Create a new dataset version before training.")
+    if manifest_hash(manifest) != sha256:
+        raise ValueError("The frozen dataset manifest failed its integrity check.")
+    if {image["split"] for image in manifest["images"]} != {"train", "val"}:
+        raise ValueError("Add images from at least two distinct capture groups and create a new dataset version.")
+
+
+def _augment_training_image(location: Path, annotations: list[dict], checksum: str, recipe: dict):
+    import numpy as np
+    from PIL import Image
+    from services.api.services.augmentation_service import build_albumentations_pipeline
+
+    seed_key = f"{recipe['seed']}:{checksum}".encode()
+    seed = int.from_bytes(hashlib.sha256(seed_key).digest()[:4], "big")
+    pipeline = build_albumentations_pipeline(recipe["pipeline_spec"], seed=seed, strict=True)
+    with Image.open(location) as image:
+        pixels = np.array(image.convert("RGB"))
+    bboxes = [[x, y, x + w, y + h] for x, y, w, h in (ann["bbox"] for ann in annotations)]
+    transformed = pipeline(image=pixels, bboxes=bboxes, category_ids=[ann["category_id"] for ann in annotations])
+    pixels = transformed["image"]
+    out = Image.fromarray(pixels)
+    destination = location.with_suffix(".png")
+    out.save(destination)
+    if destination != location:
+        location.unlink()
+    boxes = [
+        [float(x), float(y), float(x2 - x), float(y2 - y)]
+        for x, y, x2, y2 in transformed["bboxes"]
+    ]
+    return out.width, out.height, list(zip(transformed["category_ids"], boxes, strict=True))
+
+
+def materialize_training_snapshot(
+    manifest: dict, sha256: str, blobs: Path, destination: Path, recipe: dict | None = None,
+) -> Path:
+    validate_training_snapshot(manifest, sha256)
+    if recipe is not None:
+        from albumentations import __version__ as augmentation_version
+
+        if recipe["albumentations_version"] != augmentation_version:
+            raise ValueError(f"Install Albumentations {recipe['albumentations_version']} to reproduce this recipe.")
+    class_ids = {cls["id"]: index for index, cls in enumerate(manifest["categories"])}
+    labels = defaultdict(list)
+    for annotation in manifest["annotations"]:
+        labels[annotation["image_id"]].append(annotation)
+
+    for split in ("train", "val"):
+        (destination / "images" / split).mkdir(parents=True, exist_ok=True)
+        (destination / "labels" / split).mkdir(parents=True, exist_ok=True)
+
+    for image in manifest["images"]:
+        checksum = image["sha256"]
+        if not re.fullmatch(r"[0-9a-f]{64}", checksum) or image["suffix"] not in IMAGE_SUFFIXES:
+            raise ValueError("The snapshot contains an invalid image reference.")
+        filename = f"{int(image['id'])}{image['suffix']}"
+        location = destination / "images" / image["split"] / filename
+        try:
+            with (blobs / checksum).open("rb") as source, location.open("wb") as target:
+                actual = _copy_hash(source, target)
+        except OSError as error:
+            raise ValueError(f"The frozen image {image['file_name']} could not be materialized.") from error
+        if actual != checksum:
+            raise ValueError(f"The frozen image {image['file_name']} failed its integrity check.")
+        image_annotations = labels[image["id"]]
+        if recipe is not None and image["split"] == "train":
+            try:
+                width, height, boxes = _augment_training_image(location, image_annotations, checksum, recipe)
+            except (OSError, ValueError) as error:
+                raise ValueError(f"Could not apply the pinned recipe to {image['file_name']}. {error}") from error
+        else:
+            width, height = image["width"], image["height"]
+            boxes = [(ann["category_id"], ann["bbox"]) for ann in image_annotations]
+        lines = [format_yolo_box(class_ids[class_id], box, width, height) for class_id, box in boxes]
+        label = destination / "labels" / image["split"] / f"{int(image['id'])}.txt"
+        label.write_text("".join(lines), encoding="utf-8")
+
+    data_yaml = destination / "data.yaml"
+    data_yaml.write_text(yaml.safe_dump({
+        "path": str(destination.resolve()),
+        "train": "images/train",
+        "val": "images/val",
+        "names": {index: cls["name"] for index, cls in enumerate(manifest["categories"])},
+    }), encoding="utf-8")
+    return data_yaml

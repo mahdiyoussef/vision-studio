@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Vision Studio</title>
+    <link rel="stylesheet" href="startup.css">
+    <script src="startup.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <header class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <h1>Vision Studio</h1>
+      </header>
+      <p id="status" role="status" aria-live="polite">Starting the local backend…</p>
+      <div id="actions" hidden>
+        <button id="retry" type="button">Retry startup</button>
+        <button id="open-data" type="button">Open application data folder</button>
+        <p>Startup details are in <code>backend.log</code> when available.</p>
+      </div>
+    </main>
+  </body>
+</html>
