@@ -65,3 +65,15 @@ async def test_dataset_doctor_finds_and_repairs_split_leakage(client, db_session
     refreshed = (await client.get(doctor)).json()
     assert refreshed["version"]["number"] == 2
     assert refreshed["leakage_count"] == 0
+
+    reset = await client.post(f"{doctor}/scan/reset")
+    assert reset.status_code == 200
+    assert reset.json()["scan"]["cursor"] == 0
+    first_batch = await client.post(f"{doctor}/scan/step")
+    assert first_batch.status_code == 200
+    scan = first_batch.json()
+    assert scan["scan"]["status"] == "completed"
+    assert scan["scan"]["cursor"] == scan["scan"]["image_count"] == 4
+    repeated = await client.post(f"{doctor}/scan/step")
+    assert repeated.status_code == 200
+    assert repeated.json() == scan

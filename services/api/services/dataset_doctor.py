@@ -9,7 +9,12 @@ PAIR_LIMIT = 80
 MAX_DISTANCE = 6
 
 
-def dataset_findings(images: list[dict], labels: dict[str, str], manifest: dict | None) -> dict:
+def dataset_findings(
+    images: list[dict],
+    labels: dict[str, str],
+    manifest: dict | None,
+    scan_limit: int = SCAN_LIMIT,
+) -> dict:
     snapshot_rows = {row.get("media_id"): row for row in (manifest or {}).get("images", []) if row.get("media_id")}
     by_id = {image["id"]: image for image in images}
     pairs = {}
@@ -60,7 +65,7 @@ def dataset_findings(images: list[dict], labels: dict[str, str], manifest: dict 
     # Report a closest match per image and separately retain its closest cross-split match.
     # This keeps long runs of adjacent frames from generating quadratically many rows.
     ordered = sorted(images, key=lambda row: (row["id"] not in snapshot_rows, row["id"]))
-    for image in ordered[:SCAN_LIMIT]:
+    for image in ordered[:scan_limit]:
         hash_text = difference_hash(image["file_path"])
         if hash_text is None:
             continue

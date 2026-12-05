@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { fetchDatasetDoctor, fetchFrozenManifest, mergeCaptureGroups, type DoctorImage, type DoctorReport } from '@/api/datasetDoctorApi';
+import { advanceDatasetDoctorScan, fetchDatasetDoctor, fetchFrozenManifest, mergeCaptureGroups, resetDatasetDoctorScan, type DoctorImage, type DoctorReport } from '@/api/datasetDoctorApi';
 import { getMediaThumbnailUrl } from '@/api/mediaApi';
 import { createDatasetVersion } from '@/api/studioApi';
 import { WorkspaceHeading } from '@/components/WorkspaceHeading';
@@ -41,6 +41,7 @@ export function DatasetDoctorView({ projectId, onOpenProjects, onOpenImage }: Pr
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState<'all' | 'leakage'>('all');
+  const [fullScanning, setFullScanning] = useState(false);
 
   useEffect(() => {
     if (!projectId) return;
@@ -69,6 +70,26 @@ export function DatasetDoctorView({ projectId, onOpenProjects, onOpenImage }: Pr
     }
   }
 
+  async function runFullScan() {
+    if (!projectId || fullScanning) return;
+    setFullScanning(true);
+    setError('');
+    setNotice('');
+    try {
+      let next = await resetDatasetDoctorScan(projectId);
+      while (next.scan?.status !== 'completed') {
+        next = await advanceDatasetDoctorScan(projectId);
+        setReport(next);
+      }
+      setReport(next);
+      setNotice(`Full scan completed across ${next.image_count} images.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The full scan was interrupted. Retry to resume.');
+    } finally {
+      setFullScanning(false);
+    }
+  }
+
   const images = new Map(report?.images.map((image) => [image.id, image]));
   const pairs = report?.pairs.filter((pair) => filter === 'all' || pair.leakage) ?? [];
 
@@ -80,6 +101,14 @@ export function DatasetDoctorView({ projectId, onOpenProjects, onOpenImage }: Pr
         }}>Refresh scan</Button>} />
       {!projectId && <Button onClick={onOpenProjects}>Open projects</Button>}
       {loading && <p role="status" className="doctor-status">Scanning project imagery…</p>}
+      {projectId && <div className="mb-3 flex items-center gap-2">
+        {fullScanning
+          ? <Button size="sm" variant="outline" disabled>Scanning saved batches…</Button>
+          : <Button size="sm" variant="outline" disabled={busy || loading} onClick={() => void runFullScan()}>Run full resumable scan</Button>}
+        {report?.scan && <span role="status" className="text-xs text-slate-300">
+          Saved scan: {report.scan.status === 'completed' ? 'complete' : `${report.scan.cursor} of ${report.scan.image_count} checked`}
+        </span>}
+      </div>}
       {notice && <p role="status" className="doctor-status">{notice}</p>}
       {error && <p role="alert" className="text-sm text-rose-300 mb-3">{error}</p>}
       {report && projectId && (

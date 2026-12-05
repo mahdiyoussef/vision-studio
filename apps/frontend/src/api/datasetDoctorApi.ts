@@ -26,6 +26,7 @@ export interface DoctorReport {
   image_count: number;
   scanned: number;
   version: { id: string; number: number; sha256: string; train_ratio: number; holdout_ratio: number } | null;
+  scan?: { id: string; cursor: number; status: 'running' | 'completed'; image_count: number };
 }
 
 const doctorPath = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/dataset-doctor`;
@@ -40,3 +41,9 @@ export const mergeCaptureGroups = (projectId: string, first: DoctorImage, second
 
 export const fetchFrozenManifest = (id: string) =>
   apiJson<unknown>(`/dataset-versions/${encodeURIComponent(id)}/manifest`);
+
+export const resetDatasetDoctorScan = (projectId: string) =>
+  apiJson<DoctorReport>(`${doctorPath(projectId)}/scan/reset`, { method: 'POST' });
+
+export const advanceDatasetDoctorScan = (projectId: string) =>
+  apiJson<DoctorReport>(`${doctorPath(projectId)}/scan/step`, { method: 'POST' });

@@ -9,12 +9,33 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import noload
 
 from services.api.database import get_db
-from services.api.models import DatasetVersion, MediaAsset, Project, ProjectClass
+from services.api.models import DatasetDoctorScan, DatasetVersion, MediaAsset, Project, ProjectClass
 from services.api.schemas import InputModel, ResourceId
 from services.api.services.dataset_doctor import dataset_findings
 from services.api.services.project_classes import lock_project
 
 router = APIRouter(prefix="/projects/{project_id}/dataset-doctor", tags=["Dataset Doctor"])
+SCAN_BATCH_SIZE = 250
+
+
+def _doctor_images(media):
+    return [{
+        "id": asset.id, "filename": asset.filename, "file_path": asset.file_path,
+        "capture_group": asset.capture_group, "annotation_status": asset.annotation_status,
+        "annotations": [item.project_class_id for item in asset.annotations],
+    } for asset in media]
+
+
+def _scan_report(scan):
+    return {
+        **scan.report,
+        "scan": {
+            "id": scan.id,
+            "cursor": scan.cursor,
+            "status": scan.status,
+            "image_count": scan.image_count,
+        },
+    }
 
 
 class GroupRepair(InputModel):
@@ -45,6 +66,64 @@ async def doctor_report(project_id: str, db: AsyncSession = Depends(get_db)):
         "version": {"id": version.id, "number": version.version, "sha256": version.sha256,
                     "train_ratio": version.train_ratio, "holdout_ratio": version.holdout_ratio} if version else None,
     }
+
+
+@router.post("/scan/step")
+async def advance_doctor_scan(project_id: str, db: AsyncSession = Depends(get_db)):
+    if await db.scalar(select(Project.id).where(Project.id == project_id)) is None:
+        raise HTTPException(404, "Project not found.")
+    labels = dict((await db.execute(select(ProjectClass.id, ProjectClass.name)
+                                   .where(ProjectClass.project_id == project_id)
+                                   .order_by(ProjectClass.name))).all())
+    media = list(await db.scalars(
+        select(MediaAsset).where(MediaAsset.project_id == project_id)
+        .options(noload(MediaAsset.project)).order_by(MediaAsset.id)
+    ))
+    version = await db.scalar(
+        select(DatasetVersion).where(DatasetVersion.project_id == project_id)
+        .order_by(DatasetVersion.version.desc()).limit(1)
+    )
+    scan = await db.scalar(
+        select(DatasetDoctorScan).where(DatasetDoctorScan.project_id == project_id)
+        .order_by(DatasetDoctorScan.created_at.desc()).limit(1)
+    )
+    if scan is None:
+        scan = DatasetDoctorScan(project_id=project_id)
+        db.add(scan)
+        await db.flush()
+    elif scan.status == "completed" and scan.image_count == len(media):
+        return _scan_report(scan)
+
+    cursor = min(len(media), scan.cursor + SCAN_BATCH_SIZE)
+    findings = await asyncio.to_thread(
+        dataset_findings,
+        _doctor_images(media[:cursor]),
+        labels,
+        version.manifest if version else None,
+        cursor,
+    )
+    findings["image_count"] = len(media)
+    scan.cursor = cursor
+    scan.image_count = len(media)
+    scan.status = "completed" if cursor == len(media) else "running"
+    scan.report = findings
+    await db.commit()
+    return _scan_report(scan)
+
+
+@router.post("/scan/reset")
+async def reset_doctor_scan(project_id: str, db: AsyncSession = Depends(get_db)):
+    if await db.scalar(select(Project.id).where(Project.id == project_id)) is None:
+        raise HTTPException(404, "Project not found.")
+    scans = list(await db.scalars(
+        select(DatasetDoctorScan).where(DatasetDoctorScan.project_id == project_id)
+    ))
+    for scan in scans:
+        await db.delete(scan)
+    scan = DatasetDoctorScan(project_id=project_id)
+    db.add(scan)
+    await db.commit()
+    return _scan_report(scan)
 
 
 @router.post("/group")

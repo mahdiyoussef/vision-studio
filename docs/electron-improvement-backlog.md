@@ -105,6 +105,7 @@ Ranks combine user impact, severity, dependency order, and implementation effort
     **Proposed change:** Page or persist a versioned background scan, show completion and exclusions, and let users resume after restart. Preserve the current fast preview.
     **Acceptance:** A fixture larger than the current scan cap eventually audits every image without duplicate pairs; interruption/resume returns the same report. Test service paging, API job recovery, and keyboard result navigation.
     **Effort:** M — similarity indexing and storage growth.
+    **Status — Implemented; targeted checks pass, packaged desktop verification pending:** Dataset Doctor now exposes a persistent reset/step scan, processes bounded 250-image batches, and reports cursor/status so a completed or interrupted full scan can be reloaded. The frontend provides a keyboard-operable full-scan action and saved-scan status. Targeted API and renderer tests pass. [Dataset Doctor tests](../services/api/tests/test_dataset_doctor.py) and [Dataset Doctor view tests](../apps/frontend/src/views/DatasetDoctorView.test.tsx).
 
 16. **Feature · P1 — Add task-aware dataset validation rules.**
     **Problem and evidence:** The existing linter and Dataset Doctor catch useful annotation issues, but the core linter is box-centric; the current quality workflow does not validate segmentation topology or GeoAI CRS assumptions. See [annotation_linter.py](../services/api/services/annotation_linter.py) and [QualityLinterModal.tsx](../apps/frontend/src/components/annotation/QualityLinterModal.tsx).
