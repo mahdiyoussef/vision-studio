@@ -92,7 +92,7 @@ export const QualityLinterModal: React.FC<QualityLinterModalProps> = ({
             Annotation Quality Linter (F8)
           </DialogTitle>
           <DialogDescription className="text-xs text-slate-400">
-            Automatically scan dataset for duplicates, border-clipped boxes, tiny degenerate noise, and aspect-ratio outliers.
+            Scan task-specific geometry, duplicates, border-clipped boxes, tiny noise, and GeoAI CRS assumptions. Open an affected item or dismiss with a reason.
           </DialogDescription>
         </DialogHeader>
 

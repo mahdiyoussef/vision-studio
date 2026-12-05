@@ -18,11 +18,11 @@ from PIL import Image, ImageOps
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, delete
 
-from services.api.models import Annotation, MediaAsset, LintFlagRecord
+from services.api.models import Annotation, MediaAsset, LintFlagRecord, MediaGeoReference, Project
 from services.api.services.annotation_state import OBJECT_SHAPES
 from services.api.services.export_service import is_polygon_self_intersecting
 
-RULE_VERSION = 2
+RULE_VERSION = 3
 
 
 def compute_box_iou(b1: Dict[str, float], b2: Dict[str, float]) -> float:
@@ -93,10 +93,14 @@ def lint_single_annotation(ann: Annotation, media: MediaAsset | None = None) -> 
         touches_bottom = (y + h) >= 0.995
         if (touches_left or touches_top or touches_right or touches_bottom) and (w * h > 0.05):
             borders = []
-            if touches_left: borders.append("left")
-            if touches_top: borders.append("top")
-            if touches_right: borders.append("right")
-            if touches_bottom: borders.append("bottom")
+            if touches_left:
+                borders.append("left")
+            if touches_top:
+                borders.append("top")
+            if touches_right:
+                borders.append("right")
+            if touches_bottom:
+                borders.append("bottom")
             flags.append((
                 "TRUNCATED_BOX",
                 "info",
@@ -165,9 +169,20 @@ def _geometry_signature(rule, annotations):
 
 
 async def run_project_linter(project_id: str, db: AsyncSession) -> Dict[str, Any]:
+    project = await db.get(Project, project_id)
+    task_type = project.task_type if project else "detection"
     media_list = (await db.scalars(
         select(MediaAsset).where(MediaAsset.project_id == project_id).order_by(MediaAsset.id),
     )).all()
+    geo_refs = set((await db.scalars(
+        select(MediaGeoReference.media_id).join(MediaAsset, MediaAsset.id == MediaGeoReference.media_id)
+        .where(MediaAsset.project_id == project_id)
+    )).all())
+    geo_metadata = dict((await db.execute(
+        select(MediaGeoReference.media_id, MediaGeoReference.source_metadata)
+        .join(MediaAsset, MediaAsset.id == MediaGeoReference.media_id)
+        .where(MediaAsset.project_id == project_id)
+    )).all())
     similar = await asyncio.to_thread(_near_duplicates, media_list)
     dismissed = set(await db.scalars(
         select(LintFlagRecord.issue_signature).where(
@@ -197,9 +212,20 @@ async def run_project_linter(project_id: str, db: AsyncSession) -> Dict[str, Any
 
     for media in media_list:
         annotations = sorted(media.annotations, key=lambda ann: ann.id)
+        if media.id in geo_refs:
+            metadata = geo_metadata.get(media.id) or {}
+            crs = metadata.get("crs") or metadata.get("srs") or metadata.get("epsg")
+            if not crs:
+                record_for_media = next((ann for ann in annotations), None)
+                if record_for_media:
+                    record(record_for_media, "GEOAI_CRS_UNDECLARED", "warning",
+                           "Georeferenced image does not declare a CRS. Spatial splits and raster inference may compare incompatible coordinates.")
         for i, ann in enumerate(annotations):
             for rule, severity, message in lint_single_annotation(ann, media):
                 record(ann, rule, severity, message)
+            if task_type == "segmentation" and ann.annotation_type not in {"polygon", "circle"}:
+                record(ann, "SEGMENTATION_NON_MASK_GEOMETRY", "warning",
+                       f"{ann.annotation_type} geometry is not an instance mask; use polygon or circle geometry for segmentation.")
             if ann.annotation_type not in OBJECT_SHAPES:
                 continue
             for other in annotations[i + 1:]:

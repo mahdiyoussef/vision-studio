@@ -112,6 +112,7 @@ Ranks combine user impact, severity, dependency order, and implementation effort
     **Proposed change:** Add versioned rules per task, with evidence, affected-item navigation, and reasoned dismissal.
     **Acceptance:** Invalid geometry and task-specific fixture defects are found with deterministic rule IDs; dismissals survive refresh and snapshot versions remain unchanged. Test rules and keyboard issue resolution.
     **Effort:** M — rule definitions and avoiding noisy warnings.
+    **Status — Implemented; targeted checks pass, packaged desktop verification pending:** Rule version 3 adds segmentation geometry and georeferenced-CRS checks while retaining detection rules. Segmentation projects flag box-only instance geometry, and georeferenced assets with annotations flag missing CRS metadata. Dismissal signatures remain geometry/rule-specific and require a reason. API and renderer tests cover rule IDs, affected-item navigation, and reasoned dismissal. Packaged keyboard coverage remains open.
 
 17. **Feature · P1 — Turn active learning into a measured queue.**
     **Problem and evidence:** Existing inference can save reviewed pre-labels, but the [Electron backlog](electron-feature-backlog.md) identifies a missing queue that selects useful unlabeled images and measures against random selection.

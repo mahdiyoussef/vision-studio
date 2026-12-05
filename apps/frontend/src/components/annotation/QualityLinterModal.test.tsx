@@ -1,5 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
+import { dismissLintFlag, runLinter } from '@/api/studioApi';
 import { QualityLinterModal } from './QualityLinterModal';
 
 vi.mock('@/api/studioApi', () => ({
@@ -38,6 +39,60 @@ describe('QualityLinterModal', () => {
     render(<QualityLinterModal projectId="proj-1" isOpen={true} onClose={() => {}} />);
     expect(screen.getByText(/Annotation Quality Linter/i)).toBeInTheDocument();
     expect(screen.getByText(/Run Quality Scan/i)).toBeInTheDocument();
+  });
+
+  it('opens the affected item and requires a keyboard-enterable dismissal reason', async () => {
+    vi.mocked(runLinter).mockResolvedValue({
+      project_id: 'proj-1',
+      total_annotations_scanned: 1,
+      total_flags: 1,
+      flags: [{
+        id: 'flag-1',
+        media_id: 'm-1',
+        annotation_id: 'a-1',
+        rule: 'SEGMENTATION_NON_MASK_GEOMETRY',
+        severity: 'warning',
+        message: 'Use polygon or circle geometry.',
+        dismissed: false,
+        rule_version: 3,
+        dismissal_reason: undefined,
+        created_at: new Date().toISOString(),
+      }],
+      similar_images: [],
+      dismissed_count: 0,
+    });
+    vi.mocked(dismissLintFlag).mockResolvedValue({
+      id: 'flag-1',
+      media_id: 'm-1',
+      annotation_id: 'a-1',
+      rule: 'SEGMENTATION_NON_MASK_GEOMETRY',
+      severity: 'warning',
+      message: 'Use polygon or circle geometry.',
+      dismissed: true,
+      rule_version: 3,
+      dismissal_reason: 'Expected box review',
+      created_at: new Date().toISOString(),
+    });
+    const openIssue = vi.fn();
+    render(
+      <QualityLinterModal
+        projectId="proj-1"
+        isOpen
+        onClose={vi.fn()}
+        onOpenIssue={openIssue}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Run Quality Scan/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open annotation' }));
+    expect(openIssue).toHaveBeenCalledWith('m-1', 'a-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    fireEvent.change(screen.getByLabelText('Dismissal reason'), { target: { value: 'Expected box review' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save dismissal' }));
+    await waitFor(() => expect(dismissLintFlag).toHaveBeenCalledWith(
+      'proj-1',
+      'flag-1',
+      'Expected box review',
+    ));
   });
 });
 

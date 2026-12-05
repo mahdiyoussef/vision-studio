@@ -1,7 +1,7 @@
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
-from services.api.models import Project, ProjectClass, MediaAsset, Annotation, TrainingRun, AugmentationRecipe
+from services.api.models import Project, ProjectClass, MediaAsset, Annotation, TrainingRun, AugmentationRecipe, MediaGeoReference
 from services.api.services.annotation_linter import compute_box_iou, lint_single_annotation
 from services.api.services.metrics_service import calculate_confusion_matrix, compute_pr_curve
 from services.api.services.annotation_import_service import parse_pascal_voc, parse_cvat_xml, parse_labelme_json
@@ -89,6 +89,63 @@ async def test_linter_api_flow(client: AsyncClient, db_session: AsyncSession):
     patch_res = await client.patch(f"/projects/{proj.id}/lint/{flag_id}/dismiss")
     assert patch_res.status_code == 200
     assert patch_res.json()["dismissed"] is True
+
+
+@pytest.mark.asyncio
+async def test_task_aware_linter_rules_and_dismissal(client: AsyncClient, db_session: AsyncSession):
+    proj = Project(user_id="u1", name="Segmentation Lint", task_type="segmentation")
+    db_session.add(proj)
+    await db_session.flush()
+    cls = ProjectClass(project_id=proj.id, name="roof", color="#FF0000")
+    db_session.add(cls)
+    await db_session.flush()
+    media = MediaAsset(project_id=proj.id, filename="roof.jpg", file_path="/tmp/roof.jpg",
+                       width=100, height=100)
+    db_session.add(media)
+    await db_session.flush()
+    db_session.add(MediaGeoReference(
+        media_id=media.id,
+        west=-8.0,
+        south=30.0,
+        east=-7.9,
+        north=30.1,
+        source_metadata={"georeference": "embedded"},
+    ))
+    box = Annotation(
+        media_id=media.id,
+        project_class_id=cls.id,
+        annotation_type="box",
+        coordinates={"x": 10, "y": 10, "w": 20, "h": 20},
+        bbox={"x": 10, "y": 10, "w": 20, "h": 20},
+        area=400,
+    )
+    db_session.add(box)
+    await db_session.commit()
+
+    first = await client.post(f"/projects/{proj.id}/lint")
+    assert first.status_code == 200
+    rules = {flag["rule"] for flag in first.json()["flags"]}
+    assert "SEGMENTATION_NON_MASK_GEOMETRY" in rules
+    assert "GEOAI_CRS_UNDECLARED" in rules
+    assert all(flag["rule_version"] == 3 for flag in first.json()["flags"])
+
+    segmentation_flag = next(
+        flag for flag in first.json()["flags"]
+        if flag["rule"] == "SEGMENTATION_NON_MASK_GEOMETRY"
+    )
+    dismissed = await client.patch(
+        f"/projects/{proj.id}/lint/{segmentation_flag['id']}/dismiss",
+        json={"reason": "Temporary detection-style review"},
+    )
+    assert dismissed.status_code == 200
+    assert dismissed.json()["dismissal_reason"] == "Temporary detection-style review"
+
+    second = await client.post(f"/projects/{proj.id}/lint")
+    assert second.status_code == 200
+    assert "SEGMENTATION_NON_MASK_GEOMETRY" not in {
+        flag["rule"] for flag in second.json()["flags"]
+    }
+    assert second.json()["dismissed_count"] >= 1
 
 
 @pytest.mark.asyncio

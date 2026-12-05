@@ -20,7 +20,7 @@ For work on the current Electron app, see the [Electron feature backlog](electro
 | 6 | P0 | #6 | ◐ | CVAT Community connection | #2, #3 | A self-hosted image task opens from VisionStudio. Retrying an upload or reconnecting reconciles saved request and task IDs. |
 | 7 | P0 | #7 | ◐ | Keyboard-only CVAT drawing | #6 | Place, edit, label, save, undo, and advance on box and polygon tasks using only keys. |
 | 8 | P0 | #8 | ◐ | Revisioned annotation sync | #6, #7 | Repeated imports are idempotent, concurrent edits show a conflict, and geometry round-trips within one pixel. |
-| 9 | P0 | #11 | ○ | Label and media quality checks | #3, #8 | Fixture errors are detected and reachable by keyboard. Dismissals record a reason and rule version. |
+| 9 | P0 | #11 | ◐ | Label and media quality checks | #3, #8 | Fixture errors are detected and reachable by keyboard. Dismissals record a reason and rule version. |
 | 10 | P0 | #12 | ○ | Leakage-safe splits | #3, #11 | Related frames stay in one split. Repeated runs with the same inputs and seed produce the same assignments. |
 | 11 | P0 | #13 | ○ | Immutable dataset snapshots and diffs | #8, #12 | Live edits leave previous snapshots unchanged. A diff links each changed label to its source. |
 | 12 | P0 | #16 | ◐ | Durable Python jobs and Rust job center | #4, versioned manifest from #13 | Restarting either process preserves job identity and terminal state. Reconnect replays missed events. |
