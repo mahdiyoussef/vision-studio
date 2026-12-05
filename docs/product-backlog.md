@@ -32,7 +32,7 @@ For work on the current Electron app, see the [Electron feature backlog](electro
 | 18 | P1 | #18 | ○ | Repeatable experiments | #13, #16, #17 | Replay resolves exact manifests, config, dependencies, and model hashes and identifies environment drift. |
 | 19 | P1 | #28 | ○ | Inference playground and batch scoring | #16, #17 | A keyboard user compares results and sends drafts to labeling. Interrupted batches resume with model and parameter lineage. |
 | 20 | P1 | #14 | ○ | Augmentation recipe lab | #3, #16 | Keyboard-editable Albumentations settings reproduce seeded previews and report discarded labels by class. |
-| 21 | P1 | #10 | ○ | Assisted labeling with provenance | #7, #8, #16 | Users can prompt and review predictions by keyboard. Rejected proposals stay out of approved snapshots. |
+| 21 | P1 | #10 | ◐ | Assisted labeling with provenance | #7, #8, #16 | Users can prompt and review predictions by keyboard. Rejected proposals stay out of approved snapshots. |
 | 22 | P1 | #26 | ○ | Measured exports and benchmarks | #17, #19 | Exported ONNX output is validated, benchmark metrics link to real runs, and unavailable runtimes report their status. |
 | 23 | P1 | #27 | ○ | Model promotion and rollback | #18, #19, #26 | Failed evaluation gates block promotion. Rollback restores the previous model target and records the decision. |
 | 24 | P2 | #21 | ○ | Active learning queue | #8, #13, #19 | Against random sampling, report holdout quality at equal labeling budgets across seeds. |

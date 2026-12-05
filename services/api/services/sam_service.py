@@ -1,8 +1,21 @@
 import os
-import math
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Dict, Any, Optional
 import cv2
 import numpy as np
+from hashlib import sha256
+
+
+def _checkpoint_digest(path: str) -> str | None:
+    try:
+        if not path or not os.path.isfile(path):
+            return None
+        digest = sha256()
+        with open(path, "rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return None
 
 
 def mask_to_polygons(mask: np.ndarray, tolerance: float = 1.5) -> List[List[List[float]]]:
@@ -37,6 +50,55 @@ def mask_to_polygons(mask: np.ndarray, tolerance: float = 1.5) -> List[List[List
     return polygons
 
 
+def _predict_with_installed_sam(
+    image: np.ndarray,
+    points: List[List[float]],
+    labels: List[int],
+    box_hint: Optional[List[float]],
+):
+    checkpoint = os.getenv("SAM_CHECKPOINT")
+    model_type = os.getenv("SAM_MODEL_TYPE", "vit_b")
+    if not checkpoint or not os.path.isfile(checkpoint):
+        return None
+
+    try:
+        point_coords = np.asarray(points, dtype=np.float32) if points else None
+        point_labels = np.asarray(labels, dtype=np.int32) if labels else None
+        box = np.asarray(box_hint, dtype=np.float32)[None, :] if box_hint else None
+        if os.getenv("SAM_ADAPTER", "sam").lower() == "sam2":
+            from sam2.build_sam import build_sam2
+            from sam2.sam2_image_predictor import SAM2ImagePredictor
+            config = os.getenv("SAM2_CONFIG")
+            model = build_sam2(config, checkpoint) if config else build_sam2(model_type, checkpoint)
+            predictor = SAM2ImagePredictor(model)
+            predictor.set_image(image)
+            masks, scores, _ = predictor.predict(
+                point_coords=point_coords,
+                point_labels=point_labels,
+                box=box,
+                multimask_output=True,
+            )
+            adapter = "sam2"
+        else:
+            from segment_anything import SamPredictor, sam_model_registry
+            if model_type not in sam_model_registry:
+                raise ValueError("Unsupported SAM model type.")
+            model = sam_model_registry[model_type](checkpoint=checkpoint)
+            predictor = SamPredictor(model)
+            predictor.set_image(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+            masks, scores, _ = predictor.predict(
+                point_coords=point_coords,
+                point_labels=point_labels,
+                box=box,
+                multimask_output=True,
+            )
+            adapter = "sam"
+        selected = int(np.argmax(scores))
+        return masks[selected].astype(np.uint8) * 255, float(scores[selected]), adapter, checkpoint
+    except (ImportError, ModuleNotFoundError, FileNotFoundError, ValueError, RuntimeError, OSError):
+        return None
+
+
 def predict_sam(
     image_path: str,
     points: List[List[float]],
@@ -63,9 +125,16 @@ def predict_sam(
 
     h, w = img.shape[:2]
     mask = np.zeros((h, w), dtype=np.uint8)
+    adapter = "grabcut-fallback"
+    score = 0.94
+    checkpoint_digest = None
+    real = _predict_with_installed_sam(img, points, labels, box_hint)
+    if real is not None:
+        mask, score, adapter, checkpoint = real
+        checkpoint_digest = _checkpoint_digest(checkpoint)
 
-    # If box hint is provided: [x1, y1, x2, y2]
-    if box_hint and len(box_hint) == 4:
+    # If no real adapter was available, use local GrabCut as an explicit fallback.
+    if real is None and box_hint and len(box_hint) == 4:
         x1, y1, x2, y2 = [int(round(c)) for c in box_hint]
         x1, y1 = max(0, x1), max(0, y1)
         x2, y2 = min(w, x2), min(h, y2)
@@ -79,11 +148,11 @@ def predict_sam(
                 mask = np.where((grab_mask == 2) | (grab_mask == 0), 0, 255).astype(np.uint8)
             except Exception:
                 mask[y1:y2, x1:x2] = 255
-    elif points:
+    elif real is None and points:
         # Point prompt segmentation
         # Seed positive points as foreground
-        fg_points = [p for p, l in zip(points, labels) if l == 1]
-        bg_points = [p for p, l in zip(points, labels) if l == 0]
+        fg_points = [p for p, label in zip(points, labels) if label == 1]
+        bg_points = [p for p, label in zip(points, labels) if label == 0]
 
         if not fg_points and points:
             fg_points = [points[0]]
@@ -118,7 +187,7 @@ def predict_sam(
             for px, py in fg_points:
                 ix, iy = int(round(px)), int(round(py))
                 cv2.circle(mask, (ix, iy), 30, 255, -1)
-    else:
+    elif real is None:
         # Default center region
         cx, cy = w // 2, h // 2
         cv2.circle(mask, (cx, cy), min(w, h) // 4, 255, -1)
@@ -149,9 +218,18 @@ def predict_sam(
 
     return {
         "polygons": polygons,
-        "scores": [0.94 for _ in polygons],
+        "scores": [score for _ in polygons],
         "mask_rle": None,
         "area": area,
         "bbox": bbox,
+        "adapter": adapter,
+        "model_id": os.getenv("SAM_MODEL_ID") or (f"{adapter}:{os.getenv('SAM_MODEL_TYPE', 'vit_b')}" if adapter in {"sam", "sam2"} else "grabcut-v1"),
+        "checkpoint_sha256": checkpoint_digest,
+        "prompt": {
+            "positive_points": sum(1 for label in labels if label == 1),
+            "negative_points": sum(1 for label in labels if label == 0),
+            "box_hint": bool(box_hint),
+            "tolerance": tolerance,
+        },
     }
 

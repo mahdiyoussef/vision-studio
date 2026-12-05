@@ -770,6 +770,10 @@ class SamPredictResponse(BaseModel):
     mask_rle: Optional[str] = None
     area: float
     bbox: Dict[str, float]
+    adapter: str = "grabcut-fallback"
+    model_id: str = "grabcut-v1"
+    checkpoint_sha256: Optional[str] = None
+    prompt: Dict[str, Any] = Field(default_factory=dict)
 
 
 class ExplainRequest(InputModel):

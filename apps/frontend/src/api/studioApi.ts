@@ -379,6 +379,15 @@ export interface SamPredictResponse {
   mask_rle?: string;
   area: number;
   bbox: { x: number; y: number; w: number; h: number };
+  adapter: 'sam' | 'sam2' | 'grabcut-fallback';
+  model_id: string;
+  checkpoint_sha256?: string;
+  prompt: {
+    positive_points: number;
+    negative_points: number;
+    box_hint: boolean;
+    tolerance: number;
+  };
 }
 export const predictSam = (
   mediaId: string,

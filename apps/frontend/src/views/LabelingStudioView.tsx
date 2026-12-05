@@ -283,7 +283,10 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
       coordinates: { points: res.polygons[0].map(([x, y]) => [x, y]) },
       bbox: res.bbox, area: res.area, is_model_generated: true,
     }]);
-    setStatus('SAM added a polygon to the draft.');
+    const provenance = res.adapter === 'grabcut-fallback'
+      ? 'GrabCut fallback draft — no SAM checkpoint configured'
+      : `${res.model_id} proposal`;
+    setStatus(`${provenance} added a polygon to the draft.`);
   });
 
   const handleImportAnnotationFile = async (e: React.ChangeEvent<HTMLInputElement>) => {

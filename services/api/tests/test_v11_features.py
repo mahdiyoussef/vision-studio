@@ -449,6 +449,39 @@ async def test_sam_predict_endpoint(client: AsyncClient, db_session: AsyncSessio
     assert "x" in data["bbox"]
 
 
+@pytest.mark.asyncio
+async def test_sam_endpoint_reports_real_adapter_provenance(client: AsyncClient, db_session: AsyncSession, tmp_path, monkeypatch):
+    from services.api.services import sam_service
+    proj = Project(user_id="u1", name="SAM Adapter", task_type="segmentation")
+    db_session.add(proj)
+    await db_session.flush()
+    checkpoint = tmp_path / "sam-checkpoint.pt"
+    checkpoint.write_bytes(b"sam fixture")
+    media = MediaAsset(project_id=proj.id, filename="sam-adapter.jpg",
+                       file_path="/tmp/missing-sam-adapter.jpg", width=200, height=200)
+    db_session.add(media)
+    await db_session.commit()
+
+    def adapter(image, points, labels, box_hint):
+        import numpy as np
+        mask = np.zeros((200, 200), dtype=np.uint8)
+        mask[40:160, 50:150] = 255
+        return mask, 0.91, "sam", str(checkpoint)
+
+    monkeypatch.setattr(sam_service, "_predict_with_installed_sam", adapter)
+    res = await client.post(
+        f"/media/{media.id}/sam/predict",
+        json={"points": [[100, 100], [10, 10]], "labels": [1, 0], "tolerance": 2.0},
+    )
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert data["adapter"] == "sam"
+    assert data["model_id"].startswith("sam:")
+    assert len(data["checkpoint_sha256"]) == 64
+    assert data["prompt"]["positive_points"] == 1
+    assert data["prompt"]["negative_points"] == 1
+
+
 # --- F5: Explainability & Grad-CAM Tests ---
 
 @pytest.mark.asyncio
