@@ -23,7 +23,7 @@ export const labelingCommandNames: Record<LabelingCommand, string> = {
 };
 
 const shortcutPattern = /^mod\+(?:shift\+)?[a-z]$/;
-const reserved = new Set(['mod+q', 'mod+w', 'mod+r', 'mod+n', 'mod+t', 'mod+shift+w', 'mod+shift+r']);
+const reserved = new Set(['mod+q', 'mod+w', 'mod+r', 'mod+n', 'mod+t', 'mod+shift+w', 'mod+shift+r', 'mod+shift+k']);
 
 export function labelingChord(event: Pick<KeyboardEvent, 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'key' | 'isComposing'>) {
   if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing || !/^[a-z]$/i.test(event.key)) return null;

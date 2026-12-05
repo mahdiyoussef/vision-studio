@@ -4,12 +4,18 @@ import type { MediaAsset, Project } from '@vision-studio/shared-types';
 import { fetchProjectMedia } from '@/api/mediaApi';
 import { createProject, fetchProjects } from '@/api/projectsApi';
 import { fetchTrainingRuns, type TrainingRun } from '@/api/trainingApi';
+import { applyImportBatch, previewImport } from '@/api/datasetImportApi';
+import { fetchGeoReferences, saveGeoReference } from '@/api/geoApi';
+import { fetchHealth } from '@/api/studioApi';
 import { ProjectsView } from './ProjectsView';
 import { QuickStartView } from './QuickStartView';
 
 vi.mock('@/api/mediaApi', () => ({ fetchProjectMedia: vi.fn() }));
 vi.mock('@/api/trainingApi', () => ({ fetchTrainingRuns: vi.fn() }));
 vi.mock('@/api/projectsApi', () => ({ createProject: vi.fn(), fetchProjects: vi.fn() }));
+vi.mock('@/api/datasetImportApi', () => ({ applyImportBatch: vi.fn(), previewImport: vi.fn() }));
+vi.mock('@/api/geoApi', () => ({ fetchGeoReferences: vi.fn(), saveGeoReference: vi.fn() }));
+vi.mock('@/api/studioApi', () => ({ fetchHealth: vi.fn() }));
 
 const project: Project = {
   id: 'project', name: 'My detector', user_id: 'local', task_type: 'detection',
@@ -37,7 +43,10 @@ it('opens the guide on the project created through guided setup', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Next' }));
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Create Project' }));
   await screen.findByText(project.name);
-  expect(createProject).toHaveBeenCalledWith(expect.objectContaining({ name: project.name, task_type: 'detection' }));
+  expect(createProject).toHaveBeenCalledWith(expect.objectContaining({
+    name: project.name, task_type: 'detection', recipe_id: 'detection',
+    classes: [expect.objectContaining({ name: 'Square' }), expect.objectContaining({ name: 'Disk' })],
+  }));
   expect(open).toHaveBeenCalledWith(project);
 });
 
@@ -67,4 +76,48 @@ it('keeps navigation usable when progress cannot load', async () => {
   expect(await screen.findByText('Project progress is temporarily unavailable.')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Open image import' }));
   expect(navigate).toHaveBeenCalledWith('labeling');
+});
+
+it('reopens a saved recipe and reports actual dataset findings', async () => {
+  const saved = { ...project, recipe_id: 'aerial' } as const;
+  vi.mocked(fetchProjects).mockResolvedValue([project, saved]);
+  const resume = vi.fn();
+  const { rerender } = render(<QuickStartView project={null} onNavigate={vi.fn()} onResume={resume} />);
+  fireEvent.change(await screen.findByLabelText('Saved recipe project'), { target: { value: saved.id } });
+  fireEvent.click(screen.getByRole('button', { name: 'Resume guide' }));
+  expect(resume).toHaveBeenCalledWith(saved);
+  vi.mocked(fetchProjectMedia).mockResolvedValue([]);
+  vi.mocked(fetchTrainingRuns).mockResolvedValue([]);
+  vi.mocked(fetchHealth).mockResolvedValue({
+    flags: [{ message: 'Unlabeled classes: Building' }], image_count: 1,
+    annotation_count: 0, class_distribution: {}, bbox_stats: {}, heatmap: [], imbalance_ratio: 1,
+  });
+  rerender(<QuickStartView project={saved} onNavigate={vi.fn()} onResume={resume} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Check dataset' }));
+  expect(await screen.findByText('Unlabeled classes: Building')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Open GeoAI map' })).toBeVisible();
+});
+
+it('imports the aerial practice image and places it through the GeoAI API', async () => {
+  const saved = { ...project, recipe_id: 'aerial' } as const;
+  const base = { id: 'session', created_at: '', receipt: null, skipped_bytes: 0 };
+  vi.mocked(fetchProjectMedia).mockResolvedValue([]);
+  vi.mocked(fetchTrainingRuns).mockResolvedValue([]);
+  vi.mocked(previewImport).mockResolvedValue({
+    ...base, remaining: 1, entries: [{ name: 'practice.png', status: 'ready', media_id: 'image' }],
+  });
+  vi.mocked(applyImportBatch).mockResolvedValue({
+    ...base, remaining: 0, entries: [{ name: 'practice.png', status: 'imported', media_id: 'image' }],
+  });
+  vi.mocked(fetchGeoReferences).mockResolvedValue([]);
+  const fetchImage = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(new Blob(['fixture'], { type: 'image/png' })));
+  try {
+    render(<QuickStartView project={saved} onNavigate={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add practice image' }));
+    expect(await screen.findByText('Practice image added.')).toBeVisible();
+    expect(applyImportBatch).toHaveBeenCalledWith(saved.id, 'session');
+    expect(saveGeoReference).toHaveBeenCalledWith(saved.id, 'image', expect.objectContaining({ west: -7.641 }));
+  } finally {
+    fetchImage.mockRestore();
+  }
 });

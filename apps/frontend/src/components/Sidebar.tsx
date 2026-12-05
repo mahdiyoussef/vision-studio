@@ -1,9 +1,10 @@
-import { Boxes, Crosshair, FlaskConical, FolderOpen, ListChecks, Map, ScanLine, Settings, SlidersHorizontal, Tags } from 'lucide-react';
+import { Boxes, Crosshair, FlaskConical, FolderOpen, HeartPulse, ListChecks, Map, ScanLine, Settings, SlidersHorizontal, Tags } from 'lucide-react';
 
 const navigation = {
   projects: { label: 'Projects', Icon: FolderOpen },
   'quick-start': { label: 'Quick start', Icon: ListChecks },
   labeling: { label: 'Labeling', Icon: Tags },
+  'dataset-doctor': { label: 'Dataset doctor', Icon: HeartPulse },
   augmentation: { label: 'Augmentation', Icon: SlidersHorizontal },
   training: { label: 'Training', Icon: FlaskConical },
   inference: { label: 'Inference', Icon: ScanLine },
@@ -14,10 +15,11 @@ const navigation = {
 
 export type NavItemKey = keyof typeof navigation;
 export const navigationLabel = (tab: NavItemKey) => navigation[tab].label;
+export const workspaceTabs = Object.keys(navigation) as NavItemKey[];
 
 const groups: { label: string; items: NavItemKey[] }[] = [
   { label: 'Library', items: ['projects', 'quick-start'] },
-  { label: 'Workflow', items: ['labeling', 'augmentation', 'training', 'inference', 'geoai', 'mlops'] },
+  { label: 'Workflow', items: ['labeling', 'dataset-doctor', 'augmentation', 'training', 'inference', 'geoai', 'mlops'] },
 ];
 
 interface SidebarProps {

@@ -7,6 +7,19 @@ export interface ImportEntry {
   width?: number;
   height?: number;
   orientation?: number;
+  sha256?: string;
+  stored_sha256?: string;
+  media_id?: string;
+  byte_size?: number;
+  capture_group?: string;
+  split_hint?: 'train' | 'validation' | 'test';
+}
+
+export interface IntakeMetadata {
+  source?: string;
+  license?: string;
+  capture_group?: string;
+  split_hint?: ImportEntry['split_hint'];
 }
 
 export interface ImportSession {
@@ -14,6 +27,8 @@ export interface ImportSession {
   created_at: string;
   remaining: number;
   entries: ImportEntry[];
+  receipt: (IntakeMetadata & { version: 1; kind: 'files' | 'folder' | 'archive' | 'manifest' }) | null;
+  skipped_bytes: number;
 }
 
 async function importRequest<T>(projectId: string, action: string, init?: RequestInit): Promise<T> {
@@ -21,9 +36,11 @@ async function importRequest<T>(projectId: string, action: string, init?: Reques
   return readApiJson(response);
 }
 
-export function previewImport(projectId: string, files: FileList) {
+export function previewImport(projectId: string, files: FileList | File[], metadata?: IntakeMetadata, manifest?: File) {
   const data = new FormData();
   Array.from(files).forEach((file) => data.append('files', file, file.webkitRelativePath || file.name));
+  if (metadata) data.set('receipt', JSON.stringify(metadata));
+  if (manifest) data.set('manifest', manifest);
   return importRequest<ImportSession>(projectId, '/preview', { method: 'POST', body: data });
 }
 

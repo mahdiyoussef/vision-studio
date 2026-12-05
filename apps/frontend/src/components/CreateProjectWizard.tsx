@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { TaskType, ProjectClassCreate, ProjectCreate } from '@vision-studio/shared-types';
+import { TaskType, ProjectClassCreate, ProjectCreate, ProjectRecipeId } from '@vision-studio/shared-types';
+import { projectRecipes, recipeClasses } from '@/lib/projectRecipes';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,6 +10,7 @@ interface CreateProjectWizardProps {
   isOpen: boolean;
   onClose: () => void;
   onSubmit: (data: ProjectCreate) => Promise<void>;
+  guided?: boolean;
 }
 
 const TASK_TYPES: { type: TaskType; label: string; description: string; icon: React.ReactNode }[] = [
@@ -50,11 +52,13 @@ export const CreateProjectWizard: React.FC<CreateProjectWizardProps> = ({
   isOpen,
   onClose,
   onSubmit,
+  guided = false,
 }) => {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [selectedTaskType, setSelectedTaskType] = useState<TaskType | null>(null);
+  const [recipeId, setRecipeId] = useState<ProjectRecipeId>();
   const [classes, setClasses] = useState<ProjectClassCreate[]>([
     { name: 'object', color: '#3B82F6' },
   ]);
@@ -67,6 +71,7 @@ export const CreateProjectWizard: React.FC<CreateProjectWizardProps> = ({
     setName('');
     setDescription('');
     setSelectedTaskType(null);
+    setRecipeId(undefined);
     setClasses([{ name: 'object', color: '#3B82F6' }]);
     setNewClassName('');
     setErrorMsg(null);
@@ -133,6 +138,7 @@ export const CreateProjectWizard: React.FC<CreateProjectWizardProps> = ({
       await onSubmit({
         name: name.trim(),
         task_type: selectedTaskType,
+        ...(recipeId ? { recipe_id: recipeId } : {}),
         description: description.trim() || undefined,
         classes,
       });
@@ -150,7 +156,7 @@ export const CreateProjectWizard: React.FC<CreateProjectWizardProps> = ({
         <DialogHeader>
           <DialogTitle className="text-xl font-semibold text-slate-50">Create New CV Project</DialogTitle>
           <DialogDescription className="text-sm text-slate-400">
-            Step {step} of 3: {step === 1 ? 'Project Details' : step === 2 ? 'Select Task Type' : 'Define Class Schema'}
+            Step {step} of 3 · {step === 1 ? 'Project details' : step === 2 ? guided ? 'Choose a recipe' : 'Select task type' : 'Define class schema'}
           </DialogDescription>
         </DialogHeader>
 
@@ -188,7 +194,27 @@ export const CreateProjectWizard: React.FC<CreateProjectWizardProps> = ({
           </div>
         )}
 
-        {step === 2 && (
+        {step === 2 && guided && (
+          <div className="grid gap-2 max-h-[420px] overflow-y-auto pr-1" role="group" aria-label="Project recipes">
+            {Object.values(projectRecipes).map((recipe) => (
+              <button type="button" key={recipe.id} aria-pressed={recipeId === recipe.id}
+                autoFocus={recipe.id === (recipeId ?? 'detection')}
+                className="recipe-choice"
+                onClick={() => {
+                  if (recipeId !== recipe.id) setClasses(recipeClasses(recipe));
+                  setRecipeId(recipe.id);
+                  setSelectedTaskType(recipe.task);
+                  setErrorMsg(null);
+                }}>
+                <img src={recipe.sample} alt="" width={88} height={58} />
+                <span><strong>{recipe.title}</strong><small>{recipe.description}</small></span>
+                {recipeId === recipe.id && <Check size={16} aria-hidden="true" />}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {step === 2 && !guided && (
           <div className="grid grid-cols-1 gap-3 py-2 max-h-[360px] overflow-y-auto pr-1">
             {TASK_TYPES.map((t) => {
               const isSelected = selectedTaskType === t.type;

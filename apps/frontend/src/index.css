@@ -255,6 +255,42 @@
   }
 }
 
+.recipe-choice {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px 8px 8px;
+  text-align: start;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-background);
+}
+.recipe-choice:hover, .recipe-choice[aria-pressed="true"] { border-color: var(--color-primary); }
+.recipe-choice[aria-pressed="true"] { color: var(--color-brand-300); }
+.recipe-choice img { height: 58px; object-fit: cover; border-radius: 4px; }
+.recipe-choice strong, .recipe-choice small { display: block; }
+.recipe-choice small { margin-top: 4px; color: var(--color-slate-300); }
+.recipe-sample {
+  display: grid;
+  grid-template-columns: minmax(100px, 192px) minmax(0, 1fr);
+  align-items: center;
+  gap: 18px;
+  max-width: 790px;
+  margin-bottom: 16px;
+}
+.recipe-sample img { width: 100%; aspect-ratio: 3/2; object-fit: cover; border-radius: 6px; }
+.recipe-sample p { margin: 4px 0 9px; font-size: 13px; color: var(--color-slate-300); }
+.recipe-resume { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; width: fit-content; }
+.recipe-select { border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-background); padding: 8px; }
+.shell-header-actions { display: flex; gap: 14px; align-items: center; }
+.shell-command-button { display: inline-flex; gap: 5px; align-items: center; border: 1px solid var(--color-border); border-radius: 6px; padding: 4px 8px; font-size: 12px; color: var(--color-slate-300); min-height: 31px; }
+.shell-command-button:hover { color: var(--color-foreground); border-color: var(--color-primary); }
+.workspace-commands { max-height: 310px; overflow: auto; }
+.workspace-commands button { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 33px; padding: 4px 8px; border-radius: 5px; color: var(--color-slate-200); }
+.workspace-commands button:hover { background: var(--color-accent); }
+@media (max-width: 680px) { .shell-command-button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
+
 @layer components {
   .library-intro {
     display: grid;

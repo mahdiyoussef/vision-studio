@@ -1,4 +1,5 @@
 export type TaskType = 'detection' | 'segmentation' | 'classification' | 'pose' | 'obb';
+export type ProjectRecipeId = 'inspection' | 'detection' | 'segmentation' | 'aerial';
 
 export interface HealthResponse {
   status: string;
@@ -31,6 +32,7 @@ export interface Project {
   user_id: string;
   name: string;
   task_type: 'detection' | 'segmentation' | 'classification' | 'pose' | 'obb';
+  recipe_id?: ProjectRecipeId | null;
   description?: string;
   classes: ProjectClass[];
   media_count: number;
@@ -41,6 +43,7 @@ export interface Project {
 export interface ProjectCreate {
   name: string;
   task_type: string;
+  recipe_id?: ProjectRecipeId;
   description?: string;
   classes: ProjectClassCreate[];
 }

@@ -59,6 +59,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({ onSelectProject, onS
           <Button data-testid="btn-create-project-open" onClick={() => setWizard('create')}>
             <Plus size={17} aria-hidden="true" /> Create Project
           </Button>
+          {!!projects.length && onStartGuide && (
+            <Button variant="outline" onClick={() => setWizard('guided')}>
+              Start guided setup <ArrowUpRight size={15} aria-hidden="true" />
+            </Button>
+          )}
         </>
       } />
 
@@ -99,6 +104,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({ onSelectProject, onS
 
       <CreateProjectWizard
         isOpen={wizard !== null}
+        guided={wizard === 'guided'}
         onClose={() => setWizard(null)}
         onSubmit={handleCreateProject}
       />

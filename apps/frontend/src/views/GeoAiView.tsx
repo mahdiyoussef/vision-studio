@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { Annotation, MediaAsset, Project } from '@vision-studio/shared-types';
 import { Download, MapPin } from 'lucide-react';
 import { deleteGeoReference, fetchGeoReferences, saveGeoReference, type GeoBounds, type GeoReference } from '@/api/geoApi';
@@ -6,6 +6,8 @@ import { fetchMediaAnnotations, fetchProjectMedia, getMediaFileUrl } from '@/api
 import { fetchModels, inferStoredMedia, type InferenceResult, type ModelVersion } from '@/api/studioApi';
 import { WorkspaceHeading } from '@/components/WorkspaceHeading';
 import { GeoMap } from '@/components/geo/GeoMap';
+import { RasterImportDialog, RasterMetadataDetails } from '@/components/geo/RasterImportDialog';
+import { StacSearchDialog } from '@/components/geo/StacSearchDialog';
 import { imageFeatureCollection, projectImageFeatures, type GeoFeature } from '@/components/geo/geoProjection';
 import './geoAi.css';
 
@@ -38,6 +40,8 @@ export function GeoAiView({ project, onOpenProject }: { project: Project | null;
   const [selectedId, setSelectedId] = useState('');
   const [loadError, setLoadError] = useState('');
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const [importMode, setImportMode] = useState<'local' | 'catalog'>();
+  const selectAfterImport = useRef<string>();
   const projectId = project?.id;
 
   useEffect(() => {
@@ -48,7 +52,9 @@ export function GeoAiView({ project, onOpenProject }: { project: Project | null;
         if (abort.signal.aborted) return;
         const images = media.filter((item) => (item.width ?? 0) > 0 && (item.height ?? 0) > 0);
         setLayers({ media: images, references, models });
-        setSelectedId(images.find((image) => references.some((reference) => reference.media_id === image.id))?.id
+        const imported = images.find((item) => item.id === selectAfterImport.current);
+        selectAfterImport.current = undefined;
+        setSelectedId(imported?.id ?? images.find((image) => references.some((reference) => reference.media_id === image.id))?.id
           ?? images[0]?.id ?? '');
       })
       .catch((cause) => {
@@ -67,16 +73,43 @@ export function GeoAiView({ project, onOpenProject }: { project: Project | null;
     });
   }
 
+  function onRasterImported(id: string) {
+    selectAfterImport.current = id;
+    setImportMode(undefined);
+    setLoadError('');
+    setLoadAttempt((current) => current + 1);
+  }
+
   return (
     <div className="workspace-page">
       <WorkspaceHeading title="GeoAI map" description="Place north-up images on the map and compare saved labels with model detections."
-        actions={image && (
-          <label className="geo-field geo-media-select">Project image
+        actions={project && (
+          <div className="geo-toolbar">
+            <button type="button" className="geo-button" onClick={() => setImportMode('local')}>Import georeferenced raster</button>
+            <button type="button" className="geo-button" onClick={() => setImportMode('catalog')}>Search imagery catalog</button>
+            {image && <label className="geo-field geo-media-select">Project image
             <select className="geo-input" value={image.id} onChange={(event) => setSelectedId(event.target.value)}>
               {media.map((item) => <option key={item.id} value={item.id}>{item.filename}</option>)}
             </select>
-          </label>
+            </label>}
+          </div>
         )} />
+      {project && importMode === 'local' && (
+        <RasterImportDialog projectId={project.id} onClose={() => setImportMode(undefined)} onImported={onRasterImported} />
+      )}
+      {project && importMode === 'catalog' && (
+        <StacSearchDialog projectId={project.id} initialBounds={references.find((reference) => reference.media_id === selectedId)}
+          onClose={() => setImportMode(undefined)} onImported={onRasterImported} />
+      )}
+      {loadError && image && (
+        <div className="panel mb-3">
+          <p className="geo-error" role="alert">{loadError}</p>
+          <button className="geo-button mt-2" onClick={() => {
+            setLoadError('');
+            setLoadAttempt((current) => current + 1);
+          }}>Retry project load</button>
+        </div>
+      )}
       {project && image ? (
         <GeoImageWorkspace key={image.id} project={project} image={image} references={references} models={models}
           onSelect={setSelectedId} onReference={updateReference} />
@@ -251,6 +284,12 @@ function GeoImageWorkspace({ project, image, references, models, onSelect, onRef
           </form>
           {placementStatus && <p role="status">{placementStatus}</p>}
           {placementError && <p className="geo-error" role="alert">{placementError}</p>}
+          {placed?.source_metadata && (
+            <details className="geo-feature-list">
+              <summary>Raster import metadata</summary>
+              <RasterMetadataDetails metadata={placed.source_metadata} />
+            </details>
+          )}
         </section>
         <section className="panel geo-inspector" aria-labelledby="geo-inference-title">
           <h2 id="geo-inference-title" className="panel-title">GeoAI test</h2>
