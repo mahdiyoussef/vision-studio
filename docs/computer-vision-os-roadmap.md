@@ -6,6 +6,8 @@ The order reflects dependencies and the time a feature can save in an ordinary p
 
 The Electron app already has guided setup, dataset snapshots, annotation review, model registration, ONNX evaluation, and sliced inference. The backlog extends those paths. The Rust migration remains the architecture for the desktop UI, catalog, and engine, with Python retaining ML and MLOps execution. Keep file formats, API contracts, and end-to-end acceptance fixtures portable between the Electron and Rust shells. [Electron feature backlog](electron-feature-backlog.md) · [Rust migration backlog](product-backlog.md)
 
+✓ marks a verified workflow. ◐ marks a delivered capability with open acceptance checks. Items without a mark remain in the backlog.
+
 ## Research decisions
 
 - **Annotation.** Use the embedded editor for local review and correction. Use the existing CVAT connector when projects need independent annotators, consensus, or larger review queues. Keep LabelMe interchange for individual workflows that use points, lines, circles, or polygons. Measure assisted labeling against the current manual workflow using annotation time, correction rate, and agreement. [CVAT consensus](https://docs.cvat.ai/docs/qa-analytics/consensus/) · [LabelMe shapes](https://github.com/wkentaro/labelme) · [SAM 2](https://github.com/facebookresearch/sam2)
@@ -14,21 +16,21 @@ The Electron app already has guided setup, dataset snapshots, annotation review,
 
 ## P0 — Complete the workflow
 
-1. **Guided project recipes.** Extend Quick start with inspection, object detection, mask segmentation, and aerial-mapping recipes. Each recipe supplies a sample, starter label schema, resource estimate, and a checklist linked to the actual workspace. **Accept when** a first-time keyboard user imports, labels, validates, and views a result and can resume after closing the app.
+1. **Guided project recipes.** ✓ Quick start offers inspection, object detection, mask segmentation, and aerial mapping. Each recipe includes a practice image, starter classes, an image-memory estimate, and a checklist linked to the workspace. **Accept when** a first-time keyboard user imports, labels, validates, and views a result and can resume after closing the app. The Linux test exercised the aerial recipe from setup through a demo detector. Real mask training and evaluation are covered by the task-specific evaluation packs below. [Packaged workflow test](../tests/e2e/roadmap-workflow.mjs)
 
-2. **Dataset intake receipts.** Extend the import preview to record source, license, checksums, image orientation, capture group, and split hints for folder, archive, and manifest imports. Show duplicates, unsupported files, and skipped bytes before commit. **Accept when** a cancelled import resumes with identical IDs and hashes and every rejected file has a visible reason.
+2. **Dataset intake receipts.** ✓ The image import dialog saves source, license, checksums, image orientation, capture groups, and split hints for folder, archive, and manifest imports. It shows duplicates, unsupported files, and skipped bytes before commit. **Accept when** a paused import resumes with identical IDs and hashes and every rejected file has a visible reason. Tests verify the receipt after resuming an archive and recovery from a failed batch write. Split hints are recorded for review. [Intake tests](../services/api/tests/test_roadmap_intake.py)
 
-3. **Dataset doctor and leakage checks.** Combine perceptual duplicates, missing labels, class imbalance, and capture-group leakage in one review queue. Present candidate duplicates side by side and let the user merge groups or repair splits. **Accept when** seeded duplicate images and adjacent frames are caught across splits and approved fixes reproduce from the exported manifest. [FiftyOne similarity search](https://docs.voxel51.com/user_guide/similarity.html)
+3. **Dataset doctor and leakage checks.** ✓ Review perceptually similar pairs, unlabeled images, class counts, and capture-group overlap in the latest snapshot. Compare candidates side by side, merge their groups, and freeze and export a corrected version. **Accept when** adjacent-frame and capture-group leakage appears in the audit and repaired groups share a split in the exported manifest. The visual review scans up to 2,000 images per report. [API acceptance test](../services/api/tests/test_dataset_doctor.py) · [FiftyOne similarity search](https://docs.voxel51.com/user_guide/similarity.html)
 
 4. **GeoAI map.** ✓ Implemented and verified in Linux Electron with the demo detector. Place project images using WGS84 bounds, inspect saved shapes and detections on distinct layers, and export a GeoJSON feature collection. Includes offline context and keyboard pan, zoom, and layer controls. **Accept when** a known pixel landmark maps to its expected longitude and latitude, placement survives restart, and demo detections carry their execution mode in the export. [Packaged test](../tests/e2e/geoai-map.mjs) · [Leaflet API](https://leafletjs.com/reference.html) · [GeoJSON specification](https://www.rfc-editor.org/rfc/rfc7946)
 
-5. **Automatic georeferencing.** Read CRS, affine transforms, pixel size, and nodata metadata from GeoTIFFs. Preview rotation and reprojection before import. Accept image-plus-world-file pairs with an explicit CRS. Record the original metadata and transform used when displaying the result. **Accept when** known control points align within a declared tolerance and ambiguous CRS inputs prompt for correction. [OGC GeoTIFF](https://www.ogc.org/standards/geotiff/) · [Rasterio georeferencing](https://rasterio.readthedocs.io/en/stable/topics/georeferencing.html)
+5. **Automatic georeferencing.** ✓ Preview and import local GeoTIFFs or image-plus-world-file pairs into the map. Vision Studio reprojects imagery to WGS84 and stores original CRS, affine transform, pixel size, and nodata alongside the display transform. **Accept when** a known landmark aligns within one display pixel and ambiguous CRS inputs prompt for correction. The importer keeps a north-up copy for viewing and labeling. [Control-point tests](../services/api/tests/test_raster_georeference.py) · [OGC GeoTIFF](https://www.ogc.org/standards/geotiff/) · [Rasterio georeferencing](https://rasterio.readthedocs.io/en/stable/topics/georeferencing.html)
 
-6. **Satellite and aerial imagery discovery.** Search a configured STAC catalog by a drawn or coordinate-entered area, date range, sensor, and cloud cover. Preview results and import only the assets selected. Save item identifiers, license, retrieval date, and footprint with the project. **Accept when** a recorded query retrieves the expected fixture items, missing cloud metadata is visible, and reading a small window of a COG uses range requests. [OGC STAC](https://www.ogc.org/standards/stac/) · [OGC Cloud Optimized GeoTIFF](https://www.ogc.org/standards/ogc-cloud-optimized-geotiff/)
+6. **Satellite and aerial imagery discovery.** ✓ Search the configured STAC catalog by coordinates, dates, collection, and cloud cover. Select a COG asset and preview and import its window into GeoAI with the catalog item, reported license, acquisition time, retrieval time, and footprint. **Accept when** a recorded query retrieves the expected fixture items, missing cloud metadata is visible, and reading a small window of a COG uses range requests. A live check read a 46 × 55 pixel Sentinel-2 window from Earth Search. [Recorded fixture](../services/api/tests/test_stac_catalog.py) · [Earth Search catalog](https://github.com/Element84/earth-search) · [OGC STAC](https://www.ogc.org/standards/stac/) · [OGC Cloud Optimized GeoTIFF](https://www.ogc.org/standards/ogc-cloud-optimized-geotiff/)
 
 7. **Prompt-assisted annotation review.** Bring click, box, and text prompts into the existing labeling canvas. Use model adapters such as SAM 2 for mask suggestions. Queue draft geometry with the model version, prompt, and score. Bind accept, reject, correction, and undo to remappable keys. **Accept when** rejected suggestions stay outside approved datasets, and accepted suggestions retain provenance after a round trip. [SAM 2](https://github.com/facebookresearch/sam2) · [CVAT automatic annotation](https://docs.cvat.ai/docs/annotation/auto-annotation/)
 
-8. **Keyboard-complete operations.** Expose workspace navigation, camera frame stepping, drawing modes, job controls, and map selection in a searchable command palette. Include key conflict detection, focus restoration, and an accessible list for visual-only overlays. Apply the same task checks to the pinned CVAT integration. **Accept when** a keyboard-only user can complete import, polygon correction, review, training, and map export without a focus trap. [W3C keyboard criterion](https://www.w3.org/WAI/WCAG22/Understanding/keyboard.html) · [CVAT connection and sync](cvat-annotation-sync.md)
+8. **Keyboard-complete operations.** ◐ **Ctrl/Cmd+Shift+K** searches and opens workspaces. Labeling keeps its own commands and configurable shortcuts. Camera frame stepping, map selection and job controls in the palette remain open. Apply the same task checks to the pinned CVAT integration. **Accept when** a keyboard-only user can complete import, polygon correction, review, training, and map export without a focus trap. [W3C keyboard criterion](https://www.w3.org/WAI/WCAG22/Understanding/keyboard.html) · [CVAT connection and sync](cvat-annotation-sync.md)
 
 9. **Reproducible training runs.** Generate and validate the resolved config before launch. Record dataset checksum, split, augmentation recipe, random seeds, model hash, worker versions, and resource envelope. Point failed jobs to the exact input or runtime prerequisite. **Accept when** a replay resolves identical inputs and reports any dependency drift before training begins. [DVC data and model versioning](https://dvc.org/doc/use-cases/versioning-data-and-models) · [MLflow Tracking](https://mlflow.org/docs/latest/ml/tracking/)
 
@@ -105,4 +107,25 @@ The Electron app already has guided setup, dataset snapshots, annotation review,
 3. Toggle saved labels and imagery. Select a registered detector and run it, or choose **Demo detector** to exercise the workflow with generated detections.
 4. Export **GeoJSON**. Compare the footprint and an identifiable saved shape with their known coordinates. Prediction features include the execution mode and, for registered models, the model version.
 
-The initial map uses manual placement for north-up WGS84 images with a rectangular extent that does not cross the antimeridian. GeoTIFF parsing, reprojection, and streamed satellite imagery are separate roadmap items. The standard Linux package runs the demo detector. Registered models require an ML-enabled Python backend. Natural Earth land geometry ships with the app so this exercise can run offline. [Natural Earth land data](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/) · [Natural Earth terms](https://www.naturalearthdata.com/about/terms-of-use/)
+Use **Import georeferenced raster** for a GeoTIFF or an image and world file. Use **Search imagery catalog** to query Earth Search by default. For a reproducible live check, use collection `sentinel-2-l2a`, March 1 to March 8, 2025, and bounds west −7.656, south 33.574, east −7.651, north 33.579. Select the visual asset and review the license shown by the catalog. Configure a different provider with the backend settings `STAC_CATALOG_URL` and `STAC_ASSET_HOSTS`. [Earth Search documentation](https://github.com/Element84/earth-search)
+
+The standard Linux package runs the demo detector. Registered models require an ML-enabled Python backend. Natural Earth land geometry and local raster import are available offline. The raster importer produces an RGB or grayscale map image with transparency up to 2,048 pixels on its longest edge. Multispectral analytics, full-resolution tiling, and antimeridian-spanning rasters remain separate work. [Natural Earth land data](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/) · [Natural Earth terms](https://www.naturalearthdata.com/about/terms-of-use/)
+
+## Intake manifest example
+
+In **Labeling → Import folder or ZIP**, expand **Source and split details**, attach this JSON, and choose the matching image files, folder, or archive. Paths match names as they appear in the intake preview.
+
+```json
+{
+  "version": 1,
+  "source": "Roof inspection flight",
+  "license": "CC-BY-4.0",
+  "capture_group": "site-a",
+  "files": {
+    "flight-02/frame-001.png": {
+      "capture_group": "site-b",
+      "split_hint": "validation"
+    }
+  }
+}
+```

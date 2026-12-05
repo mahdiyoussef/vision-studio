@@ -123,7 +123,7 @@ try {
   await expect(detectionTask).toHaveAttribute('aria-pressed', 'true');
   await wizard.getByRole('button', { name: 'Next' }).press('Enter');
   await wizard.getByRole('button', { name: 'Create Project', exact: true }).press('Enter');
-  await expect(window.getByRole('heading', { name: 'From images to predictions' })).toBeVisible();
+  await expect(window.getByRole('heading', { name: 'Object Detection', exact: true })).toBeVisible();
   await expect(window.getByText('0 imported', { exact: true })).toBeVisible();
   await window.getByRole('button', { name: 'Settings', exact: true }).press('Enter');
   const runtimeSettings = window.getByRole('region', { name: 'Backend runtime' });
@@ -175,7 +175,7 @@ try {
   await window.getByRole('button', { name: 'Open Workspace' }).press('Enter');
   const guide = window.getByRole('button', { name: 'Quick start', exact: true });
   await guide.press('Enter');
-  await expect(window.getByRole('heading', { name: 'From images to predictions' })).toBeVisible();
+  await expect(window.getByRole('heading', { name: 'Object Detection', exact: true })).toBeVisible();
   await expect(window.getByText('2 imported', { exact: true })).toBeVisible();
   await window.getByRole('button', { name: 'Open image import' }).press('Enter');
   await expect(window.getByRole('button', { name: 'Upload images' })).toBeVisible();
