@@ -9,6 +9,7 @@ type Box = Annotation['bbox'];
 export type GeoFeature = Feature<Geometry, {
   layer: 'footprint' | 'annotation' | 'prediction';
   media_id: string;
+  annotation_id?: string;
   label?: string;
   shape?: Annotation['annotation_type'];
   model_generated?: boolean;
@@ -99,7 +100,7 @@ export function projectImageFeatures(
       features.push({
         type: 'Feature', id: annotation.id, geometry,
         properties: {
-          layer: 'annotation', media_id: reference.media_id, label: labels.get(annotation.project_class_id),
+          layer: 'annotation', media_id: reference.media_id, annotation_id: annotation.id, label: labels.get(annotation.project_class_id),
           shape: annotation.annotation_type, model_generated: annotation.is_model_generated,
         },
       });

@@ -91,7 +91,11 @@ export function App() {
       case 'geoai':
         return (
           <Suspense fallback={<p className="workspace-page" role="status">Loading GeoAI map…</p>}>
-            <GeoAiView project={selectedProject} onOpenProject={() => setActiveTab('projects')} />
+            <GeoAiView
+              project={selectedProject}
+              onOpenProject={() => setActiveTab('projects')}
+              onOpenFeature={openLabelingImage}
+            />
           </Suspense>
         );
       case 'mlops':

@@ -12,6 +12,7 @@ interface GeoMapProps {
   imageName?: string;
   features: GeoFeature[];
   onSelect: (id: string) => void;
+  onFeatureSelect?: (mediaId: string, annotationId?: string) => void;
 }
 
 const colors = {
@@ -24,7 +25,7 @@ function leafletBounds(reference: GeoReference): L.LatLngBoundsExpression {
   return [[reference.south, reference.west], [reference.north, reference.east]];
 }
 
-export function GeoMap({ references, selected, imageUrl, imageName, features, onSelect }: GeoMapProps) {
+export function GeoMap({ references, selected, imageUrl, imageName, features, onSelect, onFeatureSelect }: GeoMapProps) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map>();
   const data = useRef<L.LayerGroup>();
@@ -94,6 +95,11 @@ export function GeoMap({ references, selected, imageUrl, imageName, features, on
       }),
       pointToLayer: (_, point) => L.circleMarker(point, { radius: 4, fillOpacity: 0.9 }),
       onEachFeature: (feature, layer) => {
+        layer.on('click', () => {
+          if (onFeatureSelect) {
+            onFeatureSelect(feature.properties.media_id, feature.properties.annotation_id);
+          }
+        });
         const label = document.createElement('span');
         const { layer: kind, shape, label: name, confidence, execution_mode: mode } = feature.properties;
         label.textContent = kind === 'prediction'
@@ -102,7 +108,7 @@ export function GeoMap({ references, selected, imageUrl, imageName, features, on
         layer.bindTooltip(label);
       },
     }).addTo(layers);
-  }, [references, selected, imageUrl, imageName, features, onSelect]);
+  }, [references, selected, imageUrl, imageName, features, onSelect, onFeatureSelect]);
 
   useEffect(() => {
     if (selected) map.current?.fitBounds(leafletBounds(selected), { padding: [38, 38], maxZoom: 22 });

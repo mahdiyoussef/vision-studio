@@ -78,6 +78,7 @@ Ranks combine user impact, severity, dependency order, and implementation effort
     **Proposed change:** Make mapped features selectable, show their source image and annotation, and open the existing labeling/review workflow at that geometry. Keep map editing constrained to transformations that preserve source-pixel coordinates.
     **Acceptance:** A keyboard user selects a mapped false positive, opens its source image, edits or requests review, and sees the saved result reprojected correctly after restart. Test projection round-trip and packaged keyboard use.
     **Effort:** M — selection behavior across overlapping layers.
+    **Status — Implemented; targeted checks pass, packaged desktop verification pending:** Projected map features retain source media and annotation IDs, and the accessible visible-feature list and map feature clicks open the exact source image/annotation in Labeling. Projection tests and the frontend production build pass. Packaged keyboard and cross-view focus verification remains open.
 
 11. **Feature · P1 — Validate geographic splits by site or spatial block.**
     **Problem and evidence:** Dataset Doctor detects visual and capture-group leakage, but does not prove generalization to unseen geographic areas. The [roadmap research decisions](computer-vision-os-roadmap.md) identify spatial dependence as a source of inflated mapping results.

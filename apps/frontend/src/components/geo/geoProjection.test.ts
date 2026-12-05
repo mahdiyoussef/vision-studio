@@ -22,7 +22,7 @@ describe('north-up WGS84 image projection', () => {
       annotation('polyline', [[0, 0], [100, 50], [200, 100]]),
     ], classes);
     expect(point.geometry).toEqual({ type: 'Point', coordinates: [-5, 35.5] });
-    expect(point.properties).toMatchObject({ layer: 'annotation', label: 'Manhole', shape: 'point' });
+    expect(point.properties).toMatchObject({ layer: 'annotation', media_id: 'photo', annotation_id: 'point', label: 'Manhole', shape: 'point' });
     expect(line.geometry).toEqual({ type: 'LineString', coordinates: [[-8, 36], [-4, 34]] });
     expect(polyline.geometry).toEqual({ type: 'LineString', coordinates: [[-8, 36], [-6, 35], [-4, 34]] });
   });

@@ -35,7 +35,15 @@ function message(cause: unknown, fallback: string) {
   return cause instanceof Error ? cause.message : fallback;
 }
 
-export function GeoAiView({ project, onOpenProject }: { project: Project | null; onOpenProject: () => void }) {
+export function GeoAiView({
+  project,
+  onOpenProject,
+  onOpenFeature,
+}: {
+  project: Project | null;
+  onOpenProject: () => void;
+  onOpenFeature?: (mediaId: string, annotationId?: string) => void;
+}) {
   const [layers, setLayers] = useState<ProjectLayers>();
   const [selectedId, setSelectedId] = useState('');
   const [loadError, setLoadError] = useState('');
@@ -112,7 +120,7 @@ export function GeoAiView({ project, onOpenProject }: { project: Project | null;
       )}
       {project && image ? (
         <GeoImageWorkspace key={image.id} project={project} image={image} references={references} models={models}
-          onSelect={setSelectedId} onReference={updateReference} />
+          onSelect={setSelectedId} onReference={updateReference} onOpenFeature={onOpenFeature} />
       ) : (
         <div className="geo-layout">
           <div className="geo-map-card panel"><GeoMap references={references} features={noFeatures} onSelect={setSelectedId} /></div>
@@ -149,9 +157,18 @@ interface ImageWorkspaceProps {
   models: ModelVersion[];
   onSelect: (id: string) => void;
   onReference: (id: string, reference?: GeoReference) => void;
+  onOpenFeature?: (mediaId: string, annotationId?: string) => void;
 }
 
-function GeoImageWorkspace({ project, image, references, models, onSelect, onReference }: ImageWorkspaceProps) {
+function GeoImageWorkspace({
+  project,
+  image,
+  references,
+  models,
+  onSelect,
+  onReference,
+  onOpenFeature,
+}: ImageWorkspaceProps) {
   const placed = references.find((item) => item.media_id === image.id);
   const [bounds, setBounds] = useState(() => boundsText(placed));
   const [annotations, setAnnotations] = useState<Annotation[]>();
@@ -261,7 +278,7 @@ function GeoImageWorkspace({ project, image, references, models, onSelect, onRef
           </label>
         </div>
         <GeoMap references={references} selected={placed} imageUrl={placed && showImage ? getMediaFileUrl(image.id) : undefined}
-          imageName={image.filename} features={visible} onSelect={onSelect} />
+          imageName={image.filename} features={visible} onSelect={onSelect} onFeatureSelect={onOpenFeature} />
       </div>
       <div className="geo-inspector">
         <section className="panel geo-inspector" aria-labelledby="geo-placement-title">
@@ -321,6 +338,15 @@ function GeoImageWorkspace({ project, image, references, models, onSelect, onRef
                     {properties.layer === 'annotation' ? 'Saved label' : properties.execution_mode === 'demo' ? 'Demo prediction' : 'Prediction'}
                     {' · '}{properties.label ?? 'Unlabeled'}{' · '}{properties.shape ?? geometry.type}
                     {properties.confidence !== undefined && ` · ${Math.round(properties.confidence * 100)}%`}
+                    {onOpenFeature && properties.media_id && (
+                      <button
+                        type="button"
+                        className="geo-button ml-2"
+                        onClick={() => onOpenFeature(properties.media_id, properties.annotation_id)}
+                      >
+                        Open source
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>
