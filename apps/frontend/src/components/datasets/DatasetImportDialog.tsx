@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { applyImportBatch, listImports, previewImport, type ImportSession, type IntakeMetadata } from '@/api/datasetImportApi';
+import { applyImportBatch, listImports, previewImport, previewVideoImport, type ImportSession, type IntakeMetadata } from '@/api/datasetImportApi';
 import { downloadJson } from '@/lib/downloadJson';
 
 interface Props {
@@ -23,6 +23,8 @@ export function DatasetImportDialog({ projectId, open, onClose, onImported }: Pr
   const folder = useRef<HTMLInputElement | null>(null);
   const archive = useRef<HTMLInputElement>(null);
   const media = useRef<HTMLInputElement>(null);
+  const video = useRef<HTMLInputElement>(null);
+  const [videoSeconds, setVideoSeconds] = useState('1');
   const pauseRequested = useRef(false);
 
   useEffect(() => {
@@ -81,6 +83,31 @@ export function DatasetImportDialog({ projectId, open, onClose, onImported }: Pr
     }
   };
 
+  const scanVideo = async (input: HTMLInputElement) => {
+    const file = input.files?.[0];
+    if (!file) return;
+    setError('');
+    setPhase('scanning');
+    const values: IntakeMetadata = {
+      source: metadata.source?.trim() || undefined,
+      license: metadata.license?.trim() || undefined,
+      capture_group: metadata.capture_group?.trim() || undefined,
+      split_hint: metadata.split_hint,
+    };
+    try {
+      const interval = Number(videoSeconds);
+      if (!Number.isFinite(interval) || interval < 0.1 || interval > 3600) {
+        throw new Error('Choose a sampling interval from 0.1 to 3600 seconds.');
+      }
+      record(await previewVideoImport(projectId, file, interval, values));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not scan this video.');
+    } finally {
+      setPhase(undefined);
+      input.value = '';
+    }
+  };
+
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next && !phase) onClose(); }}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto border-slate-800 bg-slate-900 text-slate-100" onEscapeKeyDown={(event) => { if (phase) event.preventDefault(); }}>
@@ -120,10 +147,18 @@ export function DatasetImportDialog({ projectId, open, onClose, onImported }: Pr
           onChange={(event) => void scan(event.currentTarget)} />
         <input hidden type="file" multiple accept="image/jpeg,image/png,image/webp,image/bmp" aria-label="Image files" ref={media}
           onChange={(event) => void scan(event.currentTarget)} />
+        <input hidden type="file" accept="video/mp4,video/quicktime,video/x-msvideo,video/webm,video/x-matroska,.mkv" aria-label="Video file" ref={video}
+          onChange={(event) => void scanVideo(event.currentTarget)} />
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="outline" disabled={!!phase} onClick={() => folder.current?.click()}>Choose folder</Button>
           <Button size="sm" variant="outline" disabled={!!phase} onClick={() => archive.current?.click()}>Choose ZIP</Button>
           <Button size="sm" variant="outline" disabled={!!phase} onClick={() => media.current?.click()}>Choose images</Button>
+          <label className="flex items-center gap-2 text-xs">Sample every
+            <input className="recipe-select w-20" type="number" min="0.1" max="3600" step="0.1" value={videoSeconds}
+              disabled={!!phase} onChange={(event) => setVideoSeconds(event.target.value)} aria-label="Video sample interval" />
+            seconds
+          </label>
+          <Button size="sm" variant="outline" disabled={!!phase} onClick={() => video.current?.click()}>Choose video</Button>
         </div>
         {sessions.length > 0 && (
           <label className="block text-xs">Saved import
@@ -142,6 +177,10 @@ export function DatasetImportDialog({ projectId, open, onClose, onImported }: Pr
                 <dt>Import type</dt><dd className="capitalize">{selected.receipt.kind}</dd>
                 <dt>Source</dt><dd className="break-all">{selected.receipt.source ?? 'Unspecified'}</dd>
                 <dt>License</dt><dd className="break-all">{selected.receipt.license ?? 'Unspecified'}</dd>
+                {selected.receipt.kind === 'video' && <>
+                  <dt>Sampling</dt><dd>{selected.receipt.every_seconds} seconds · {selected.receipt.frame_count} frames</dd>
+                  <dt>Source SHA-256</dt><dd className="break-all">{selected.receipt.source_sha256}</dd>
+                </>}
               </dl>
             )}
             <ul className="max-h-48 space-y-1 overflow-y-auto rounded border border-slate-800 p-2" aria-label="File outcomes">
@@ -149,6 +188,7 @@ export function DatasetImportDialog({ projectId, open, onClose, onImported }: Pr
                 <li key={`${item.name}-${index}`} className="grid gap-1 rounded bg-slate-950 px-2 py-1">
                   <strong className="break-all">{item.name}</strong>
                   <span className="text-slate-300">{statuses[item.status]}{item.width && ` · ${item.width} × ${item.height}`}{(item.orientation ?? 1) > 1 && ' · Orientation corrected'}{item.reason && ` · ${item.reason}`}</span>
+                  {item.source_lineage && <span className="text-slate-300">{item.source_lineage.source_name} · frame {item.source_lineage.frame_index} · {item.source_lineage.timestamp_seconds.toFixed(3)} s</span>}
                   {(item.capture_group || item.split_hint) && <span className="text-slate-300 break-words">{[item.capture_group, item.split_hint].filter(Boolean).join(' · ')}</span>}
                   {item.sha256 && <code className="text-slate-400 break-all" aria-label="Source SHA-256">{item.sha256}</code>}
                 </li>

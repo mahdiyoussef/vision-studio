@@ -23,7 +23,7 @@ For work on the current Electron app, see the [Electron feature backlog](electro
 | 9 | P0 | #11 | ○ | Label and media quality checks | #3, #8 | Fixture errors are detected and reachable by keyboard. Dismissals record a reason and rule version. |
 | 10 | P0 | #12 | ○ | Leakage-safe splits | #3, #11 | Related frames stay in one split. Repeated runs with the same inputs and seed produce the same assignments. |
 | 11 | P0 | #13 | ○ | Immutable dataset snapshots and diffs | #8, #12 | Live edits leave previous snapshots unchanged. A diff links each changed label to its source. |
-| 12 | P0 | #16 | ○ | Durable Python jobs and Rust job center | #4, versioned manifest from #13 | Restarting either process preserves job identity and terminal state. Reconnect replays missed events. |
+| 12 | P0 | #16 | ◐ | Durable Python jobs and Rust job center | #4, versioned manifest from #13 | Restarting either process preserves job identity and terminal state. Reconnect replays missed events. |
 | 13 | P0 | #17 | ○ | Guided baseline training | #13, #16 | Training consumes the selected snapshot and recipe. Missing runtimes produce an actionable error, and simulated runs are labeled. |
 | 14 | P0 | #19 | ○ | Evaluation and error explorer | #13, #17 | Metrics agree with reference fixtures. A keyboard user can open misses and false positives against the exact evaluated model. |
 | 15 | P1 | #30 | ○ | Guided onboarding and release checks | P0 pilot, prediction from #28 | A first-time keyboard user completes import through prediction. Release checks cover supported OSes, upgrades, and recovery. |
@@ -66,6 +66,7 @@ cargo test --locked --workspace
 - **✓ #6 · CVAT connection check and existing job links.** The desktop command verifies the server version and token account, then optionally lists the jobs for an existing task. Tests cover API pagination, rejected credentials, redirects, keyboard focus, and opening a job link.
 - **✓ #6 · CVAT task upload and reconnect with HTTP fixtures.** Review the destination, project, active labels, and image batch before confirming. The Rust catalog records the transfer, task ID, and upload request ID. Reconnecting can recover a task or request after a lost response and list the jobs after processing finishes. Tests verify keyboard confirmation, file hashes, concurrent local workers, and reconciliation without resending a create or upload request.
 - **✓ #6 · OS credential storage for CVAT.** The keyboard dialog can save, load, and forget a token for the entered server through the OS keyring. Tests cover token isolation by canonical server URL, clearing tokens on server changes, and removing token undo history. Save, load, and forget also have integration tests for an isolated Linux Secret Service session.
+- **◐ #16 · Versioned Python training-job contract and native keyboard job center.** Python exposes versioned submit, list, status, cancel, and cursor-based event replay; API tests cover submission through cancellation and reconnect. The Rust client, persistent workspace journal, and keyboard-command job center are implemented in source, with Rust tests added but not run because the toolchain is unavailable. Packaged restart/reconnect, API catalog/project provisioning, and downloadable artifact browsing remain pending.
 
 ## Remaining checks
 

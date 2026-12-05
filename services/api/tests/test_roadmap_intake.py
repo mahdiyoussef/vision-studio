@@ -4,6 +4,8 @@ from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile
 
+import cv2
+import numpy as np
 from PIL import Image
 
 from services.api.routers import imports
@@ -118,3 +120,62 @@ async def test_intake_rejects_unsafe_paths_and_retries_failed_publication(client
     completed = await client.post(f"{root}/{preview['id']}/apply")
     assert completed.status_code == 200
     assert all(row["status"] == "imported" for row in completed.json()["entries"])
+
+
+async def test_video_import_preserves_lineage_and_resumes(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(imports, "STAGING", tmp_path / "staging")
+    monkeypatch.setattr(imports, "STORAGE", tmp_path / "storage")
+    project = await _make_project(client, "Video intake")
+    root = f"/projects/{project['id']}/imports"
+    source = tmp_path / "site-clip.avi"
+    writer = cv2.VideoWriter(str(source), cv2.VideoWriter_fourcc(*"MJPG"), 2, (48, 32))
+    assert writer.isOpened()
+    for index in range(5):
+        writer.write(np.full((32, 48, 3), index * 50, dtype=np.uint8))
+    writer.release()
+
+    receipt = json.dumps({
+        "source": "Field camera",
+        "license": "CC-BY-4.0",
+        "capture_group": "Site A",
+        "split_hint": "validation",
+    })
+    preview = await client.post(
+        f"{root}/video/preview",
+        files={"file": ("site-clip.avi", source.read_bytes(), "video/x-msvideo")},
+        data={"every_seconds": "1", "receipt": receipt},
+    )
+    assert preview.status_code == 201, preview.text
+    report = preview.json()
+    assert report["receipt"]["kind"] == "video"
+    assert report["receipt"]["frame_count"] == report["remaining"] == 3
+    assert report["receipt"]["source_sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
+    assert [row["source_lineage"]["timestamp_seconds"] for row in report["entries"]] == [0.0, 1.0, 2.0]
+
+    session_id = report["id"]
+    first = await client.post(f"{root}/{session_id}/apply")
+    assert first.status_code == 200, first.text
+    assert first.json()["remaining"] == 0
+    reopened = (await client.get(root)).json()[0]
+    assert reopened["remaining"] == 0
+    again = await client.post(f"{root}/{session_id}/apply")
+    assert again.status_code == 200
+    assert again.json()["remaining"] == 0
+
+    media = (await client.get(f"/projects/{project['id']}/media")).json()
+    assert len(media) == 3
+    assert all(row["capture_group"] == "Site A" for row in media)
+    for row in media:
+        lineage = row["source_lineage"]
+        assert lineage["kind"] == "video"
+        assert lineage["source_name"] == "site-clip.avi"
+        assert lineage["source_sha256"] == report["receipt"]["source_sha256"]
+
+    duplicate = await client.post(
+        f"{root}/video/preview",
+        files={"file": ("site-clip.avi", source.read_bytes(), "video/x-msvideo")},
+        data={"every_seconds": "1", "receipt": receipt},
+    )
+    assert duplicate.status_code == 201
+    assert duplicate.json()["remaining"] == 0
+    assert all(row["status"] == "duplicate" for row in duplicate.json()["entries"])

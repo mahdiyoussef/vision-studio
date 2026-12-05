@@ -41,6 +41,7 @@ Ranks combine user impact, severity, dependency order, and implementation effort
    **Proposed change:** Add a versioned Rust-facing job client for submit, status, cancel, reconnect, and artifact references; keep execution in Python. Depends on stable dataset and evaluation manifests (#2–3).
    **Acceptance:** A keyboard user launches and cancels a real job from Rust UI; restarting either process preserves job ID, terminal state, event cursor, and artifact links. Verify with Rust integration tests and packaged end-to-end recovery.
    **Effort:** L — cross-process contracts and cutover behavior.
+   **Status — Partial:** Versioned Python job submit/list/status/cancel/event-replay routes are implemented and covered by API tests. The Rust client, workspace-persistent job/event-cursor journal, and keyboard-command native job center are implemented in source; network calls run off the UI thread, reconnect replays missed events, and stale cursors restart safely. Rust client/journal and native keyboard tests are added but could not be compiled here because the Rust toolchain is unavailable. Packaged restart/reconnect verification, API catalog/project provisioning, and downloadable artifact browsing remain pending.
 
 ## P1 — Close data, annotation, and GeoAI workflow gaps
 
@@ -49,6 +50,7 @@ Ranks combine user impact, severity, dependency order, and implementation effort
    **Proposed change:** Extract selected or sampled frames into normal media assets, record source clip/timecode and extraction settings in the intake receipt, and support resume.
    **Acceptance:** Interrupt/retry preserves frame IDs and timestamps without duplicates; a reviewer can open a frame at its source time; the snapshot manifest preserves clip lineage. Test API recovery and packaged keyboard flow.
    **Effort:** L — codecs, large clips, and durable storage.
+   **Status — Implemented; targeted checks pass, packaged desktop verification pending:** Video upload can be sampled into stable JPEG frame assets, previewed in a resumable import session, and reapplied in batches. Each frame stores source name/checksum, frame index, timestamp, FPS, and sampling interval; duplicate source frames reuse stable media IDs. The dataset import dialog exposes the video control and keyboard-operable interval, and timecode/source metadata is visible in the receipt. Targeted Python intake/inference tests and a renderer import test pass. See [video intake tests](../services/api/tests/test_roadmap_intake.py) and [dataset import UI tests](../apps/frontend/src/components/datasets/DatasetImportDialog.test.tsx).
 
 7. **Feature · P1 — Make annotation interchange fidelity explicit.**
    **Problem and evidence:** COCO import has mapping previews and per-image skip/duplicate reports; LabelMe import/export supports more shapes, while COCO and YOLO omit points and lines. The [Electron backlog](electron-feature-backlog.md) documents those differences, and [COCO import tests](../services/api/tests/test_coco_import.py) cover a box/polygon round trip.

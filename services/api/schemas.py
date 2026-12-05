@@ -258,6 +258,7 @@ class MediaAssetResponse(BaseModel):
     width: Optional[int] = None
     height: Optional[int] = None
     capture_group: Optional[str] = None
+    source_lineage: Optional[Dict[str, Any]] = None
     annotation_status: str
     annotations_count: int = 0
     created_at: datetime
@@ -389,6 +390,28 @@ class TrainingRunCancelResponse(BaseModel):
     id: str
     status: str
     message: str
+
+
+class TrainingJobEnvelope(BaseModel):
+    protocol_version: Literal[1] = 1
+    job: TrainingRunResponse
+
+
+class TrainingJobListEnvelope(BaseModel):
+    protocol_version: Literal[1] = 1
+    jobs: List[TrainingRunResponse]
+
+
+class TrainingJobEventBatch(BaseModel):
+    protocol_version: Literal[1] = 1
+    snapshot: Dict[str, Any]
+    events: List[Dict[str, Any]]
+    next_cursor: int
+
+
+class TrainingJobCancelEnvelope(BaseModel):
+    protocol_version: Literal[1] = 1
+    job: TrainingRunCancelResponse
 
 
 # --- Dataset versions ---

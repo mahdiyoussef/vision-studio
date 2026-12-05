@@ -174,6 +174,7 @@ async def list_project_media(project_id: str, db: AsyncSession = Depends(get_db)
             width=m.width,
             height=m.height,
             capture_group=m.capture_group,
+            source_lineage=m.source_lineage,
             annotation_status=m.annotation_status,
             annotations_count=len(m.annotations),
             created_at=m.created_at

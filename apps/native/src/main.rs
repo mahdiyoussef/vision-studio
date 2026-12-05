@@ -2,6 +2,7 @@ mod commands;
 mod cvat_credentials;
 mod cvat_dialog;
 mod cvat_sync_cli;
+mod job_center;
 mod media_dialog;
 mod project_dialog;
 mod shortcuts;
@@ -17,6 +18,7 @@ use commands::{
 };
 use cvat_dialog::CvatDialog;
 use eframe::egui::{self, Color32, Key, Pos2, Rect, Stroke};
+use job_center::JobCenterDialog;
 use project_dialog::{Outcome as ProjectOutcome, ProjectDialog};
 use shortcuts::ShortcutProfile;
 use vision_studio_engine::{
@@ -238,6 +240,7 @@ struct Studio {
     shortcuts: ShortcutProfile,
     project_dialog: Option<ProjectDialog>,
     cvat_dialog: Option<CvatDialog>,
+    job_center: Option<JobCenterDialog>,
     dialog_return_focus: Option<egui::Id>,
     projects_writable: bool,
     project_action_error: Option<String>,
@@ -282,6 +285,7 @@ impl Studio {
             shortcuts: ShortcutProfile::default(),
             project_dialog: None,
             cvat_dialog: None,
+            job_center: None,
             dialog_return_focus: None,
             projects_writable: false,
             project_action_error: None,
@@ -454,6 +458,7 @@ impl Studio {
             | Action::OpenWorkspace
             | Action::EditShortcuts
             | Action::ConnectCvat => true,
+            Action::PythonJobCenter => self.projects_writable && self.project.is_some(),
             Action::FindImages => self.project.is_some(),
             Action::CreateProject => self.projects_writable,
             Action::RenameLabels | Action::MergeOrRetireLabels | Action::ImportMedia => {
@@ -498,6 +503,14 @@ impl Studio {
                         )
                     });
                 self.cvat_dialog = Some(CvatDialog::for_project(project));
+                ctx.request_repaint();
+            }
+            Action::PythonJobCenter => {
+                self.dialog_return_focus = self
+                    .focus_after_palette
+                    .take()
+                    .or_else(|| ctx.memory(|memory| memory.focused()));
+                self.job_center = Some(JobCenterDialog::new(ctx.clone()));
                 ctx.request_repaint();
             }
             Action::CreateProject
@@ -789,7 +802,16 @@ impl Studio {
         let previous_restore = self.focus_after_palette.take();
         self.poll_previews(ctx);
         let ime_active = commands::observe_ime(ctx, &mut self.ime_composing);
-        let (project_changed, image_changed) = if let Some(dialog) = &mut self.cvat_dialog {
+        let (project_changed, image_changed) = if let Some(dialog) = &mut self.job_center {
+            let workspace_path = self.workspace.as_ref().map(|workspace| workspace.root().to_path_buf());
+            let project_id = self.project.map(|index| self.projects[index].id.clone());
+            if !dialog.show(ctx, workspace_path.as_ref(), project_id.as_deref()) {
+                self.job_center = None;
+                self.focus_after_palette = self.dialog_return_focus.take();
+                ctx.request_repaint();
+            }
+            (false, false)
+        } else if let Some(dialog) = &mut self.cvat_dialog {
             if dialog.show(ctx, ime_active) {
                 self.cvat_dialog = None;
                 self.focus_after_palette = self.dialog_return_focus.take();
@@ -813,6 +835,7 @@ impl Studio {
                     && self.palette.is_none()
                     && self.project_dialog.is_none()
                     && self.cvat_dialog.is_none()
+                    && self.job_center.is_none()
                 {
                     self.run_action(ctx, Action::OpenPalette);
                     ctx.request_repaint();
@@ -925,7 +948,11 @@ impl Studio {
                 ui.label("Open a workspace folder to browse projects and images.");
             }
         });
-        if self.palette.is_none() && self.project_dialog.is_none() && self.cvat_dialog.is_none() {
+        if self.palette.is_none()
+            && self.project_dialog.is_none()
+            && self.cvat_dialog.is_none()
+            && self.job_center.is_none()
+        {
             // Egui still applies the last modal layer for one frame after dismissal.
             if let Some(id) = self.focus_after_palette.or(previous_restore) {
                 ctx.memory_mut(|memory| memory.request_focus(id));
@@ -1458,6 +1485,59 @@ mod tests {
         );
         frame(&mut studio, vec![key(Key::Enter, Modifiers::NONE)]);
         assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new("workspace_path"))));
+        Ok(())
+    }
+
+    #[test]
+    fn opens_python_job_center_from_keyboard_command() -> vision_studio_engine::Result<()> {
+        let fixture = tempfile::tempdir()?;
+        let root = fixture.path().join("workspace");
+        create_workspace(&root)?;
+        {
+            let workspace = Workspace::open(&root)?;
+            workspace.create_project(
+                "Training project",
+                vision_studio_engine::ProjectTemplate::Detection,
+                &["Object"],
+            )?;
+        }
+        let ctx = egui::Context::default();
+        let mut studio = Studio::new(ctx.clone(), root);
+        let frame = |studio: &mut Studio, mut events: Vec<egui::Event>| {
+            append_key_releases(&mut events);
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        Pos2::ZERO,
+                        egui::vec2(1140.0, 760.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| studio.show(ctx),
+            );
+        };
+        let key = |key, modifiers| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let command = Modifiers {
+            ctrl: true,
+            command: true,
+            ..Modifiers::NONE
+        };
+
+        frame(&mut studio, vec![]);
+        frame(&mut studio, vec![key(Key::K, command)]);
+        frame(
+            &mut studio,
+            vec![egui::Event::Text("python training jobs".into())],
+        );
+        frame(&mut studio, vec![key(Key::Enter, Modifiers::NONE)]);
+        assert!(studio.job_center.is_some());
         Ok(())
     }
 

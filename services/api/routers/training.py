@@ -18,6 +18,10 @@ from services.api.schemas import (
     TrainingRunCreate,
     TrainingRunResponse,
     TrainingRunCancelResponse,
+    TrainingJobEnvelope,
+    TrainingJobListEnvelope,
+    TrainingJobEventBatch,
+    TrainingJobCancelEnvelope,
     DistillationCreate,
     DistillationResponse,
 )
@@ -155,6 +159,65 @@ async def cancel_run_endpoint(run_id: str, db: AsyncSession = Depends(get_db)):
         id=run.id,
         status="cancelled",
         message="Training run requested cancellation"
+    )
+
+
+@router.post(
+    "/v1/projects/{project_id}/training-jobs",
+    response_model=TrainingJobEnvelope,
+    status_code=status.HTTP_201_CREATED,
+)
+async def submit_versioned_training_job(
+    project_id: str,
+    run_in: TrainingRunCreate,
+    db: AsyncSession = Depends(get_db),
+):
+    job = await create_training_run(project_id, run_in, db)
+    return TrainingJobEnvelope(job=job)
+
+
+@router.get(
+    "/v1/projects/{project_id}/training-jobs",
+    response_model=TrainingJobListEnvelope,
+)
+async def list_versioned_training_jobs(project_id: str, db: AsyncSession = Depends(get_db)):
+    if await db.get(Project, project_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
+    jobs = await list_training_runs(project_id, db)
+    return TrainingJobListEnvelope(jobs=jobs)
+
+
+@router.get("/v1/training-jobs/{run_id}", response_model=TrainingJobEnvelope)
+async def get_versioned_training_job(run_id: str, db: AsyncSession = Depends(get_db)):
+    job = await get_training_run(run_id, db)
+    return TrainingJobEnvelope(job=job)
+
+
+@router.post("/v1/training-jobs/{run_id}/cancel", response_model=TrainingJobCancelEnvelope)
+async def cancel_versioned_training_job(run_id: str, db: AsyncSession = Depends(get_db)):
+    job = await cancel_run_endpoint(run_id, db)
+    return TrainingJobCancelEnvelope(job=job)
+
+
+@router.get("/v1/training-jobs/{run_id}/events", response_model=TrainingJobEventBatch)
+async def get_versioned_training_job_events(
+    run_id: str,
+    after: int = Query(default=0, ge=0, le=9007199254740991),
+    db: AsyncSession = Depends(get_db),
+):
+    snapshot = await training_stream_snapshot(db, run_id)
+    if snapshot is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Training run not found")
+    if after > snapshot["cursor"]:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The event cursor is ahead of this job. Reconnect from cursor 0.",
+        )
+    events = await training_events_after(db, run_id, after)
+    return TrainingJobEventBatch(
+        snapshot=snapshot,
+        events=events,
+        next_cursor=events[-1]["cursor"] if events else after,
     )
 
 

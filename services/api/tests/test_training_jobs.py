@@ -105,3 +105,53 @@ async def test_graceful_shutdown_requeues_active_run_and_restart_retains_identit
     assert row.status == "cancelled"
     assert row.worker_token is None and row.lease_expires_at is None
     assert row.attempt == 2 and row.checkpoint_path is None
+
+
+async def test_versioned_training_job_contract_supports_submit_reconnect_events_and_cancel(
+    client, monkeypatch,
+):
+    from services.api.routers import training as training_router
+
+    monkeypatch.setattr(training_router, "enqueue_training_run", enqueue_training_run)
+    project = await client.post("/projects", json={
+        "name": "Versioned job API", "task_type": "detection", "classes": [{"name": "Object"}],
+    })
+    assert project.status_code == 201
+    project_id = project.json()["id"]
+    submitted = await client.post(f"/v1/projects/{project_id}/training-jobs", json={
+        "name": "Rust client run", "model_variant": "yolov8n.pt",
+        "config_yaml": "epochs: 1\nbatch: 8", "demo_mode": True,
+    })
+    assert submitted.status_code == 201, submitted.text
+    body = submitted.json()
+    assert body["protocol_version"] == 1
+    run_id = body["job"]["id"]
+    assert body["job"]["status"] == "queued"
+
+    listed = await client.get(f"/v1/projects/{project_id}/training-jobs")
+    assert listed.status_code == 200 and listed.json()["protocol_version"] == 1
+    assert [job["id"] for job in listed.json()["jobs"]] == [run_id]
+    assert (await client.get("/v1/projects/missing/training-jobs")).status_code == 404
+
+    state = await client.get(f"/v1/training-jobs/{run_id}")
+    assert state.status_code == 200 and state.json()["job"]["id"] == run_id
+    replay = await client.get(f"/v1/training-jobs/{run_id}/events?after=0")
+    assert replay.status_code == 200
+    batch = replay.json()
+    assert batch["protocol_version"] == 1
+    assert batch["snapshot"]["status"] == "queued"
+    assert batch["events"][0]["status"] == "queued"
+    assert batch["next_cursor"] == batch["events"][-1]["cursor"]
+
+    cancelled = await client.post(f"/v1/training-jobs/{run_id}/cancel")
+    assert cancelled.status_code == 200 and cancelled.json()["protocol_version"] == 1
+    assert cancelled.json()["job"]["status"] == "cancelled"
+    later = await client.get(
+        f"/v1/training-jobs/{run_id}/events?after={batch['next_cursor']}",
+    )
+    assert later.status_code == 200
+    assert [event["status"] for event in later.json()["events"]] == ["cancelled"]
+    assert (await client.get("/v1/training-jobs/missing")).status_code == 404
+    assert (
+        await client.get(f"/v1/training-jobs/{run_id}/events?after=999999")
+    ).status_code == 409

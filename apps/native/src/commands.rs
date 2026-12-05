@@ -21,6 +21,7 @@ pub enum Action {
     MergeOrRetireLabels,
     ImportMedia,
     ConnectCvat,
+    PythonJobCenter,
     SelectAnnotationTool,
     BoxAnnotationTool,
     PolygonAnnotationTool,
@@ -124,6 +125,12 @@ pub const COMMANDS: &[Command] = &[
     Command {
         action: Action::ConnectCvat,
         title: "Connect to CVAT Community",
+        shortcut: None,
+        navigation: false,
+    },
+    Command {
+        action: Action::PythonJobCenter,
+        title: "Python training jobs",
         shortcut: None,
         navigation: false,
     },

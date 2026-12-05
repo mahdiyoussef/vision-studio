@@ -11,6 +11,7 @@ mod ingestion;
 mod migration;
 mod preflight;
 mod projects;
+mod python_jobs;
 pub use class_mappings::ClassChange;
 pub use cvat::{
     CvatFrameMapping, CvatSnapshot, CvatSyncPlan, CvatSyncResult, FrameReview, SyncAnnotation,
@@ -22,6 +23,10 @@ pub use ingestion::{
 };
 pub use migration::{create_workspace, export_postgres, import_bundle, preflight_postgres};
 pub use preflight::{PreflightIssue, PreflightReport};
+pub use python_jobs::{
+    PythonJobClient, PythonJobReference, PythonTrainingJob, TrainingJobCancelResponse,
+    TrainingJobEventBatch, TrainingJobRequest,
+};
 pub use projects::{ProjectClass, ProjectTemplate};
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;

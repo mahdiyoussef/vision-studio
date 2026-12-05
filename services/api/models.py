@@ -83,6 +83,7 @@ class MediaAsset(Base):
     width: Mapped[Optional[int]] = mapped_column(nullable=True)
     height: Mapped[Optional[int]] = mapped_column(nullable=True)
     capture_group: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    source_lineage: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     annotation_status: Mapped[str] = mapped_column(String(50), nullable=False, default="unannotated")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
 

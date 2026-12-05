@@ -4,7 +4,7 @@ import asyncio
 import shutil
 from pathlib import Path
 from typing import Annotated, Literal
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 from zipfile import BadZipFile
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -15,6 +15,12 @@ from services.api.models import MediaAsset, MediaImportSession, Project
 from services.api.schemas import InputModel
 from services.api.services.image_ingestion import MAX_FILES, file_checksum, manifest_path, staged_preview
 from services.api.services.project_classes import lock_project
+from services.api.services.inference_sources import (
+    VIDEO_SUFFIXES,
+    capture_frame,
+    save_video,
+    video_samples,
+)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -147,6 +153,100 @@ async def import_sessions(project_id: str, db: Annotated[AsyncSession, Depends(g
     return [_report(job) for job in jobs]
 
 
+@router.post("/video/preview", status_code=201)
+async def preview_video_import(
+    project_id: str,
+    file: Annotated[UploadFile, File()],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    every_seconds: Annotated[float, Form(ge=0.1, le=3600)] = 1.0,
+    receipt: Annotated[str | None, Form(max_length=4096)] = None,
+):
+    if await db.scalar(select(Project.id).where(Project.id == project_id)) is None:
+        raise HTTPException(404, "Project not found.")
+    metadata, _ = await _intake_metadata(receipt, None)
+    name = (file.filename or "video").replace("\\", "/").rsplit("/", 1)[-1]
+    suffix = Path(name).suffix.lower()
+    if suffix not in VIDEO_SUFFIXES:
+        raise HTTPException(422, "Choose an MP4, MOV, AVI, WebM or MKV video.")
+
+    job_id = str(uuid4())
+    directory = STAGING / job_id
+    directory.mkdir(parents=True)
+    source = directory / f"source{suffix}"
+    try:
+        await asyncio.to_thread(save_video, file.file, source)
+        source_sha = await asyncio.to_thread(file_checksum, source)
+        sampled = await asyncio.to_thread(video_samples, source, every_seconds)
+    except (OSError, ValueError) as error:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise HTTPException(422, str(error) if isinstance(error, ValueError) else "Could not store the video.") from error
+
+    entries = []
+    try:
+        fps = float(sampled["fps"])
+        for position, frame_index in enumerate(sampled["frames"]):
+            staged_name = f"frame-{position:06d}.jpg"
+            target = directory / staged_name
+            await asyncio.to_thread(capture_frame, source, target, frame_index)
+            stored_sha = await asyncio.to_thread(file_checksum, target)
+            with Image.open(target) as image:
+                width, height = image.size
+            timestamp = round(frame_index / fps, 3)
+            identity = f"vision-studio-video:{project_id}:{source_sha}:{every_seconds}:{frame_index}"
+            media_id = str(uuid5(NAMESPACE_URL, identity))
+            source_lineage = {
+                "kind": "video",
+                "source_name": name[:255],
+                "source_sha256": source_sha,
+                "frame_index": frame_index,
+                "timestamp_seconds": timestamp,
+                "fps": fps,
+                "every_seconds": every_seconds,
+            }
+            entries.append({
+                "name": f"{Path(name).stem}-frame-{position + 1:06d}.jpg",
+                "filename": f"{Path(name).stem}-frame-{position + 1:06d}.jpg",
+                "status": "ready",
+                "media_id": media_id,
+                "staged_name": staged_name,
+                "sha256": stored_sha,
+                "stored_sha256": stored_sha,
+                "width": width,
+                "height": height,
+                "mime_type": "image/jpeg",
+                "suffix": ".jpg",
+                "byte_size": target.stat().st_size,
+                "source_lineage": source_lineage,
+            })
+        existing = set((await db.scalars(
+            select(MediaAsset.id).where(MediaAsset.id.in_([row["media_id"] for row in entries]))
+        )).all())
+        for row in entries:
+            if row["media_id"] in existing:
+                row.update(status="duplicate", reason="This video frame is already in this project.")
+                (directory / row["staged_name"]).unlink(missing_ok=True)
+        _apply_hints(entries, metadata, {})
+        job = MediaImportSession(
+            id=job_id,
+            project_id=project_id,
+            entries=entries,
+            receipt={
+                "version": 1,
+                "kind": "video",
+                "every_seconds": every_seconds,
+                "frame_count": len(entries),
+                "source_sha256": source_sha,
+                **metadata,
+            },
+        )
+        db.add(job)
+        await db.commit()
+        return _report(job)
+    except Exception:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise
+
+
 def _place_image(row: dict, source: Path, project_id: str):
     storage = STORAGE / project_id
     thumbs = STORAGE / "thumbnails" / project_id
@@ -206,6 +306,7 @@ async def apply_import(project_id: str, session_id: str, db: Annotated[AsyncSess
                         file_path=str(path), thumbnail_path=str(thumbnail), mime_type=row["mime_type"],
                         width=row["width"], height=row["height"], annotation_status="unannotated",
                         capture_group=row.get("capture_group"),
+                        source_lineage=row.get("source_lineage"),
                     ))
                     row["status"] = "imported"
             committed.append(source)
@@ -224,4 +325,11 @@ async def apply_import(project_id: str, session_id: str, db: Annotated[AsyncSess
             file.unlink(missing_ok=True)
         except OSError:
             pass
+    if not any(row["status"] == "ready" for row in job.entries):
+        source_files = list(directory.glob("source*"))
+        for source_file in source_files:
+            try:
+                source_file.unlink(missing_ok=True)
+            except OSError:
+                pass
     return _report(job)

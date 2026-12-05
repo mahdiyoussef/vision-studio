@@ -22,6 +22,7 @@ async def lifespan(app: FastAPI):
         await conn.run_sync(ensure_training_execution_mode)
         await conn.run_sync(ensure_training_job_columns)
         await conn.run_sync(ensure_capture_group_column)
+        await conn.run_sync(ensure_media_lineage_column)
         await conn.run_sync(ensure_lint_columns)
         await conn.run_sync(ensure_workflow_columns)
     async with training_queue():
@@ -47,6 +48,11 @@ def ensure_training_job_columns(connection):
 def ensure_capture_group_column(connection):
     if "capture_group" not in {column["name"] for column in inspect(connection).get_columns("media_assets")}:
         connection.execute(text("ALTER TABLE media_assets ADD COLUMN capture_group VARCHAR(100)"))
+
+
+def ensure_media_lineage_column(connection):
+    if "source_lineage" not in {column["name"] for column in inspect(connection).get_columns("media_assets")}:
+        connection.execute(text("ALTER TABLE media_assets ADD COLUMN source_lineage JSON"))
 
 
 def ensure_lint_columns(connection):

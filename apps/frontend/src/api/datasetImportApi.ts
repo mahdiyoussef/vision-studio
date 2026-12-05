@@ -13,6 +13,15 @@ export interface ImportEntry {
   byte_size?: number;
   capture_group?: string;
   split_hint?: 'train' | 'validation' | 'test';
+  source_lineage?: {
+    kind: 'video';
+    source_name: string;
+    source_sha256: string;
+    frame_index: number;
+    timestamp_seconds: number;
+    fps: number;
+    every_seconds: number;
+  };
 }
 
 export interface IntakeMetadata {
@@ -27,7 +36,13 @@ export interface ImportSession {
   created_at: string;
   remaining: number;
   entries: ImportEntry[];
-  receipt: (IntakeMetadata & { version: 1; kind: 'files' | 'folder' | 'archive' | 'manifest' }) | null;
+  receipt: (IntakeMetadata & {
+    version: 1;
+    kind: 'files' | 'folder' | 'archive' | 'manifest' | 'video';
+    every_seconds?: number;
+    frame_count?: number;
+    source_sha256?: string;
+  }) | null;
   skipped_bytes: number;
 }
 
@@ -42,6 +57,14 @@ export function previewImport(projectId: string, files: FileList | File[], metad
   if (metadata) data.set('receipt', JSON.stringify(metadata));
   if (manifest) data.set('manifest', manifest);
   return importRequest<ImportSession>(projectId, '/preview', { method: 'POST', body: data });
+}
+
+export function previewVideoImport(projectId: string, file: File, everySeconds: number, metadata?: IntakeMetadata) {
+  const data = new FormData();
+  data.set('file', file);
+  data.set('every_seconds', String(everySeconds));
+  if (metadata) data.set('receipt', JSON.stringify(metadata));
+  return importRequest<ImportSession>(projectId, '/video/preview', { method: 'POST', body: data });
 }
 
 export const listImports = (projectId: string) => importRequest<ImportSession[]>(projectId, '');
