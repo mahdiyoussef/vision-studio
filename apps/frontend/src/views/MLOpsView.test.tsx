@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { fetchTrainingRuns, type TrainingRun } from '@/api/trainingApi';
 import {
   fetchBenchmarks, fetchConfusionMatrix, fetchModelCard, fetchModels, fetchPRCurve, fetchPredictionErrors,
-  rollbackModel, runBenchmark, type BenchmarkResult, type ModelVersion,
+  fetchReleasePolicy, rollbackModel, runBenchmark, saveReleasePolicy, type BenchmarkResult, type ModelVersion,
 } from '@/api/studioApi';
 import { MLOpsView } from './MLOpsView';
 
@@ -11,6 +11,7 @@ vi.mock('@/api/studioApi', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/api/studioApi')>(),
   fetchBenchmarks: vi.fn(), fetchModels: vi.fn(), runBenchmark: vi.fn(), fetchModelCard: vi.fn(),
   rollbackModel: vi.fn(), fetchConfusionMatrix: vi.fn(), fetchPredictionErrors: vi.fn(), fetchPRCurve: vi.fn(),
+  fetchReleasePolicy: vi.fn(), saveReleasePolicy: vi.fn(),
 }));
 vi.mock('@/api/trainingApi', () => ({ fetchTrainingRuns: vi.fn() }));
 vi.mock('@/components/datasets/DatasetVersions', () => ({ DatasetVersions: () => null }));
@@ -40,6 +41,9 @@ beforeEach(() => {
   vi.mocked(fetchBenchmarks).mockResolvedValue([
     { ...measured, id: 'old', map50: 0.991, measurement_status: 'unverified' },
   ]);
+  vi.mocked(fetchReleasePolicy).mockResolvedValue({
+    min_map50: null, min_map50_95: null, max_latency_ms: null, max_size_mb: null,
+  });
 });
 
 it('uses measured results to enable promotion and keeps historical scores out of the benchmark table', async () => {
@@ -58,6 +62,34 @@ it('uses measured results to enable promotion and keeps historical scores out of
   expect(table).toHaveTextContent('ONNX Runtime test (CPU)');
   expect(table).not.toHaveTextContent('0.991');
   expect(screen.getByRole('button', { name: 'Promote' })).toBeEnabled();
+});
+
+it('evaluates the reserved holdout through its explicit action and labels the result', async () => {
+  vi.mocked(runBenchmark).mockResolvedValue([{
+    ...measured, id: 'holdout-bench', evaluation_split: 'holdout',
+    evaluation_images: 1, dataset_version_id: 'dataset-v1',
+  }]);
+  render(<MLOpsView projectId="project" />);
+  const select = await screen.findByRole('combobox', { name: 'Training run to benchmark' });
+  fireEvent.change(select, { target: { value: run.id } });
+  fireEvent.click(screen.getByRole('button', { name: 'Evaluate reserved holdout' }));
+  expect(runBenchmark).toHaveBeenCalledWith('project', run.id, 'holdout');
+  const table = await screen.findByRole('table', { name: 'Measured CPU benchmarks' });
+  expect(table).toHaveTextContent('Holdout');
+  expect(table).toHaveTextContent('1 images');
+});
+
+it('saves release limits through a labeled, keyboard-submittable form', async () => {
+  vi.mocked(saveReleasePolicy).mockImplementation(async (_projectId, policy) => policy);
+  render(<MLOpsView projectId="project" />);
+  const minimum = await screen.findByRole('spinbutton', { name: 'Minimum mAP50' });
+  fireEvent.change(minimum, { target: { value: '0.8' } });
+  const form = screen.getByRole('form', { name: 'Release quality policy' });
+  fireEvent.submit(form);
+  expect(saveReleasePolicy).toHaveBeenCalledWith('project', {
+    min_map50: 0.8, min_map50_95: null, max_latency_ms: null, max_size_mb: null,
+  });
+  expect(await screen.findByRole('status')).toHaveTextContent('Release quality policy saved.');
 });
 
 it('opens a saved validation error in labeling from its accessible control', async () => {
@@ -92,6 +124,10 @@ it('shows registry provenance and requires an explicit rollback confirmation', a
     history: [{
       model_id: production.id, replaced_model_id: 'earlier', evaluation_id: measured.id,
       from_stage: 'Staging', to_stage: 'Production', action: 'promoted', created_at: '2025-01-01T00:00:00Z',
+      release_evidence: {
+        artifact_sha256: 'export-digest', policy: { min_map50: 0.7 },
+        checks: { min_map50: { limit: 0.7, measured: 0.74, passed: true } }, passed: true,
+      },
     }],
     rollback_model_id: 'earlier',
   });
@@ -101,6 +137,7 @@ it('shows registry provenance and requires an explicit rollback confirmation', a
   fireEvent.click(await screen.findByRole('button', { name: 'Model card' }));
   expect(await screen.findByText('export-digest')).toBeInTheDocument();
   expect(screen.getByText('Promoted · Staging → Production')).toBeInTheDocument();
+  expect(screen.getByLabelText('Promotion release evidence')).toHaveTextContent('min_map50: 0.74 (limit 0.7)');
   fireEvent.click(screen.getByRole('button', { name: 'Restore previous Production model' }));
   expect(rollbackModel).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Confirm rollback' }));

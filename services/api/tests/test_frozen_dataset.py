@@ -142,6 +142,62 @@ async def test_training_inputs_survive_live_annotation_changes_and_source_remova
         assert replay.json()["dataset_version_id"] == run["dataset_version_id"]
 
 
+@pytest.mark.asyncio
+async def test_training_api_excludes_holdout_from_materialized_inputs(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(dataset_version_service, "SNAPSHOT_BLOBS", tmp_path / "snapshot-blobs")
+    monkeypatch.setattr(training_routes, "enqueue_training_run", training_jobs.enqueue_training_run)
+    monkeypatch.setattr(yolo_runner, "is_ultralytics_available", lambda: True)
+    monkeypatch.setattr(yolo_runner, "detect_device", lambda _device: "cpu")
+    observed = {}
+
+    async def fake_yolo(**kwargs):
+        data = yaml.safe_load(Path(kwargs["data_yaml_path"]).read_text())
+        root = Path(data["path"])
+        observed["splits"] = {
+            split: len(list((root / "images" / split).iterdir())) for split in ("train", "val")
+        }
+        observed["has_test_path"] = "test" in data
+        observed["holdout_dir_exists"] = (root / "images" / "holdout").exists()
+        return {"checkpoint_path": None, "device": "cpu"}
+
+    monkeypatch.setattr(yolo_runner, "run_epochs", fake_yolo)
+    project = (await client.post("/projects", json={
+        "name": "Holdout-safe training", "task_type": "detection", "classes": [{"name": "Object"}],
+    })).json()
+    project_path = f"/projects/{project['id']}"
+    files = [
+        ("files", (f"capture-{index}.png", png_bytes((index * 30, 20, 10)), "image/png"))
+        for index in range(6)
+    ]
+    uploaded = await client.post(f"{project_path}/media", files=files)
+    assert uploaded.status_code == 200, uploaded.text
+    version = await client.post(
+        f"{project_path}/dataset-versions", json={"train_ratio": 0.8, "holdout_ratio": 0.1},
+    )
+    assert version.status_code == 201, version.text
+    tuning = await client.post(f"{project_path}/hp-searches", json={
+        "search_space": {"lr0": [0.001, 0.01]}, "n_trials": 1,
+        "dataset_version_id": version.json()["id"],
+    })
+    assert tuning.status_code == 422
+    manifest = (await client.get(f"/dataset-versions/{version.json()['id']}/manifest")).json()["manifest"]
+    assert {image["split"] for image in manifest["images"]} == {"train", "val", "holdout"}
+
+    submitted = await client.post(f"{project_path}/training-runs", json={
+        "name": "Holdout-safe run", "config_yaml": "epochs: 1",
+        "dataset_version_id": version.json()["id"],
+    })
+    assert submitted.status_code == 201, submitted.text
+    await run_training_job_background(submitted.json()["id"])
+    completed = await client.get(f"/training-runs/{submitted.json()['id']}")
+    assert completed.json()["status"] == "completed", completed.text
+    assert observed == {
+        "splits": {"train": 4, "val": 1},
+        "has_test_path": False,
+        "holdout_dir_exists": False,
+    }
+
+
 def test_snapshot_groups_capture_sequences_transitively(tmp_path):
     inputs = [("red", "sequence A"), ("blue", "sequence a"), ("blue", "sequence B"), ("green", None)]
     rows = []
@@ -156,6 +212,67 @@ def test_snapshot_groups_capture_sequences_transitively(tmp_path):
     first, second, third, independent = manifest["images"]
     assert first["split"] == second["split"] == third["split"]
     assert independent["split"] != third["split"]
+
+
+def test_holdout_is_group_disjoint_and_excluded_from_training_materialization(tmp_path):
+    rows = []
+    for index in range(6):
+        source = tmp_path / f"{index}.png"
+        source.write_bytes(png_bytes((index * 30, 20, 10)))
+        rows.append({
+            "id": index + 1, "source_path": str(source), "file_name": source.name,
+            "width": 100, "height": 50, "capture_group": f"sequence-{index // 2}",
+        })
+    blobs = tmp_path / "blobs"
+    manifest = freeze_dataset({"images": rows, "annotations": [], "categories": []}, 0.8, blobs, 0.1)
+    revision = manifest_hash(manifest)
+    validate_training_snapshot(manifest, revision)
+    repeated = freeze_dataset({"images": rows, "annotations": [], "categories": []}, 0.8, tmp_path / "blobs-2", 0.1)
+    assert [image["split"] for image in repeated["images"]] == [image["split"] for image in manifest["images"]]
+    grouped_splits = {}
+    for image in manifest["images"]:
+        grouped_splits.setdefault(image["capture_group"], set()).add(image["split"])
+    assert all(len(splits) == 1 for splits in grouped_splits.values())
+    assert {image["split"] for image in manifest["images"]} == {"train", "val", "holdout"}
+
+    training = tmp_path / "training"
+    data_yaml = materialize_training_snapshot(manifest, revision, blobs, training)
+    assert not list((training / "images" / "holdout").glob("*"))
+    assert "test" not in yaml.safe_load(data_yaml.read_text())
+    evaluation = tmp_path / "evaluation"
+    eval_yaml = materialize_training_snapshot(manifest, revision, blobs, evaluation, include_holdout=True)
+    assert len(list((evaluation / "images" / "holdout").glob("*"))) == 2
+    assert yaml.safe_load(eval_yaml.read_text())["test"] == "images/holdout"
+
+    crossed = {**manifest, "images": [dict(image) for image in manifest["images"]]}
+    crossed["images"][1]["split"] = (
+        "holdout" if crossed["images"][1]["split"] != "holdout" else "train"
+    )
+    with pytest.raises(ValueError, match="must remain in a single split"):
+        validate_training_snapshot(crossed, manifest_hash(crossed))
+
+
+def test_holdout_requires_three_independent_groups_and_old_manifests_remain_supported(tmp_path):
+    rows = []
+    for index, color in enumerate(("red", "blue")):
+        source = tmp_path / f"{index}.png"
+        source.write_bytes(png_bytes(color))
+        rows.append({
+            "id": index + 1, "source_path": str(source), "file_name": source.name,
+            "width": 100, "height": 50,
+        })
+    with pytest.raises(ValueError, match="at least three distinct capture groups"):
+        freeze_dataset({"images": rows, "annotations": [], "categories": []}, 0.8, tmp_path / "blobs", 0.1)
+
+    legacy = {
+        "format": "visionstudio.frozen-dataset.v1",
+        "images": [
+            {"id": 1, "sha256": "a" * 64, "suffix": ".png", "split": "train"},
+            {"id": 2, "sha256": "b" * 64, "suffix": ".png", "split": "val"},
+        ],
+        "annotations": [], "categories": [],
+    }
+    validate_training_snapshot(legacy, manifest_hash(legacy))
 
 
 def test_dataset_diff_tracks_saved_annotation_ids_across_reordering():

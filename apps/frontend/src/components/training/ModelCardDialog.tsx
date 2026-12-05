@@ -78,6 +78,16 @@ export function ModelCardDialog({ modelId, onClose, onRollback }: {
                     <time dateTime={change.created_at}>{new Date(change.created_at).toLocaleString()}</time>
                     {change.evaluation_id && <> · Evaluation {change.evaluation_id}</>}
                   </p>
+                  {change.release_evidence && (
+                    <div aria-label="Promotion release evidence" className="mt-2 break-all rounded border border-slate-800 bg-slate-950 p-2 text-slate-400">
+                      <p>Release policy passed · artifact SHA-256 {change.release_evidence.artifact_sha256}</p>
+                      <ul className="mt-1">
+                        {Object.entries(change.release_evidence.checks).map(([name, check]) => (
+                          <li key={name}>{name}: {check.measured ?? 'unavailable'} (limit {check.limit})</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>

@@ -17,11 +17,22 @@ apps/desktop/build/python/bin/python -m pip install -r services/api/requirements
 VISIONSTUDIO_PYTHON="$PWD/apps/desktop/build/python/bin/python" npm run build
 ```
 
+The standard build is demo-only. To build the CPU ML-enabled variant, install the pinned ML runtime in the same target-platform environment and opt in explicitly:
+
+```bash
+apps/desktop/build/python/bin/python -m pip install -r services/api/requirements-desktop-ml.txt
+VISIONSTUDIO_PYTHON="$PWD/apps/desktop/build/python/bin/python" npm run build:desktop:ml
+```
+
+The resulting installer/archive includes `-ml` in its filename. The build checks that PyTorch, Ultralytics, ONNX, and ONNX Runtime with its CPU execution provider import successfully before creating the backend. Build separately on each target OS and architecture; this profile does not claim GPU acceleration or replace platform-specific signing and release checks.
+
 On Windows, use the virtual environment's `Scripts/python.exe` and set `VISIONSTUDIO_PYTHON` in PowerShell before running the same npm build command. The build config targets a Linux tar archive, macOS DMG, and Windows NSIS installer. Run `npm run package:desktop:dir` with the same environment to produce an unpacked build for testing. Outputs are in `dist/`.
+
+For an ML-enabled Windows build, install `services/api/requirements-desktop-ml.txt` into that target environment and invoke `npm run build:desktop:ml`; set `VISIONSTUDIO_PYTHON` to the environment's Python executable as described above. Always build on the target OS and architecture.
 
 On Linux, extract the archive and run `visionstudio` inside the extracted directory. Keep the runtime resources next to the executable. A replacement application directory uses the same OS application data profile.
 
-The release Python bundle includes the core local API with augmentation and demo execution. Real ML runtime dependencies such as PyTorch, Ultralytics and ONNX are outside this bundle. The app reports the missing runtime when a real operation requires one.
+The standard Python bundle includes the core local API with augmentation and demo execution; it excludes heavy ML runtimes. The opt-in ML-enabled profile collects PyTorch, Ultralytics, ONNX, and ONNX Runtime from the target build environment. The app reports missing runtime dependencies when a real operation is attempted.
 
 The development workflow still uses Vite and a separate Python API through `npm run dev`. It uses the repository `.venv` by default. Set `VISIONSTUDIO_PYTHON` to choose another development interpreter.
 

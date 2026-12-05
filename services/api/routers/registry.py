@@ -1,4 +1,5 @@
 import asyncio
+import math
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,9 +29,17 @@ from services.api.schemas import (
     HPSearchCreate,
     HPSearchResponse,
     PluginInfoResponse,
+    ReleasePolicy,
 )
 
 router = APIRouter(tags=["Model Registry"])
+
+POLICY_METRICS = {
+    "min_map50": ("map50", "min"),
+    "min_map50_95": ("map50_95", "min"),
+    "max_latency_ms": ("latency_ms", "max"),
+    "max_size_mb": ("size_mb", "max"),
+}
 
 VALID_STAGES = {None, "Staging", "Production", "Archived"}
 ALLOWED_TRANSITIONS = {
@@ -39,6 +48,27 @@ ALLOWED_TRANSITIONS = {
     "Production": {"Archived", "Staging"},
     "Archived": {"Staging"},
 }
+
+
+@router.get("/projects/{project_id}/release-policy", response_model=ReleasePolicy)
+async def get_release_policy(project_id: str, db: AsyncSession = Depends(get_db)):
+    project = await db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return ReleasePolicy(**(project.release_policy or {}))
+
+
+@router.put("/projects/{project_id}/release-policy", response_model=ReleasePolicy)
+async def update_release_policy(
+    project_id: str, body: ReleasePolicy, db: AsyncSession = Depends(get_db),
+):
+    project = await db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    await lock_project(db, project_id)
+    project.release_policy = body.model_dump(exclude_none=True)
+    await db.commit()
+    return ReleasePolicy(**project.release_policy)
 
 
 @router.post("/projects/{project_id}/models", response_model=ModelVersionResponse, status_code=status.HTTP_201_CREATED)
@@ -100,31 +130,66 @@ async def require_evaluation(db, row):
     checkpoint = verified_artifact(run)
     snapshot = await db.get(DatasetVersion, run.dataset_version_id) if run.dataset_version_id else None
     if snapshot is not None and snapshot.project_id == row.project_id:
+        expected_split = "holdout" if snapshot.manifest.get("holdout_ratio", 0) else "val"
         for _, evaluation in await evaluations_for_run(db, run.id):
-            if snapshot.sha256 == evaluation.dataset_sha256 and await asyncio.to_thread(artifacts_match, checkpoint, evaluation):
-                return evaluation.benchmark_id
+            if (
+                snapshot.sha256 == evaluation.dataset_sha256
+                and evaluation.report.get("evaluation_split", "val") == expected_split
+                and await asyncio.to_thread(artifacts_match, checkpoint, evaluation)
+            ):
+                return evaluation
     raise HTTPException(
-        status_code=409, detail="Production requires a measured ONNX benchmark for the current checkpoint and frozen dataset.",
+        status_code=409,
+        detail="Production requires a measured ONNX evaluation on the run's expected frozen dataset split.",
     )
 
 
-def record_stage(db, model, stage, action, *, replaced=None, evaluation_id=None):
+def record_stage(db, model, stage, action, *, replaced=None, evaluation_id=None, release_evidence=None):
     db.add(ModelStageChange(
         model_id=model.id, from_stage=model.stage, to_stage=stage, action=action,
-        replaced_model_id=replaced, evaluation_id=evaluation_id,
+        replaced_model_id=replaced, evaluation_id=evaluation_id, release_evidence=release_evidence,
     ))
     model.stage = stage
 
 
+def check_release_policy(policy, evaluation):
+    report = evaluation.report
+    active_policy = {key: value for key, value in (policy or {}).items() if value is not None}
+    checks = {}
+    for key, (metric, direction) in POLICY_METRICS.items():
+        limit = active_policy.get(key)
+        if limit is None:
+            continue
+        measured = report.get(metric)
+        valid = isinstance(measured, (int, float)) and not isinstance(measured, bool) and math.isfinite(measured)
+        passed = valid and (measured >= limit if direction == "min" else measured <= limit)
+        checks[key] = {"limit": limit, "measured": measured if valid else None, "passed": passed}
+    return {
+        "artifact_sha256": evaluation.artifact_sha256,
+        "policy": active_policy,
+        "checks": checks,
+        "passed": all(check["passed"] for check in checks.values()),
+    }
+
+
 async def activate_model(db, row, action):
-    evaluation_id = await require_evaluation(db, row)
+    evaluation = await require_evaluation(db, row)
+    project = await db.get(Project, row.project_id)
+    release_evidence = check_release_policy(project.release_policy, evaluation)
+    if not release_evidence["passed"]:
+        failed = ", ".join(
+            f"{key} (limit {check['limit']}, measured {check['measured']})"
+            for key, check in release_evidence["checks"].items() if not check["passed"]
+        )
+        raise HTTPException(status_code=409, detail=f"Release quality policy failed: {failed}.")
     previous = (await db.scalars(select(ModelVersion).where(
         ModelVersion.project_id == row.project_id, ModelVersion.stage == "Production", ModelVersion.id != row.id,
     ).order_by(ModelVersion.version.desc()))).all()
     for model in previous:
         record_stage(db, model, "Archived", "superseded")
     record_stage(
-        db, row, "Production", action, replaced=previous[0].id if previous else None, evaluation_id=evaluation_id,
+        db, row, "Production", action, replaced=previous[0].id if previous else None,
+        evaluation_id=evaluation.benchmark_id, release_evidence=release_evidence,
     )
 
 

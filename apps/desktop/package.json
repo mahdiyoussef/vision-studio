@@ -8,7 +8,9 @@
     "dev": "tsc && electron .",
     "test": "tsc && node --test --test-isolation=none tests/*.test.cjs",
     "build": "tsc && node scripts/build-backend.mjs && node scripts/package-desktop.mjs",
-    "package:dir": "tsc && node scripts/build-backend.mjs && node scripts/package-desktop.mjs --dir"
+    "build:ml": "tsc && node scripts/build-backend.mjs --ml && node scripts/package-desktop.mjs --ml",
+    "package:dir": "tsc && node scripts/build-backend.mjs && node scripts/package-desktop.mjs --dir",
+    "package:dir:ml": "tsc && node scripts/build-backend.mjs --ml && node scripts/package-desktop.mjs --ml --dir"
   },
   "dependencies": {
     "electron-is-dev": "^3.0.1"

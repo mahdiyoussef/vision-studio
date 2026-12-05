@@ -73,7 +73,7 @@ def precision_recall(ranked, labels, positive_count, threshold):
     return mean(point["precision"] for point in samples), samples
 
 
-def summarize_detections(classes, images, labels, predictions):
+def summarize_detections(classes, images, labels, predictions, evaluation_split="val"):
     labels_by_class = defaultdict(lambda: defaultdict(list))
     ranked_by_class = defaultdict(list)
     for image_id, boxes in labels.items():
@@ -133,11 +133,12 @@ def summarize_detections(classes, images, labels, predictions):
             "background_row": matrix[-1][:-1], "background_col": [row[-1] for row in matrix[:-1]],
         },
         "curves": curves, "errors": errors, "validation_images": len(images),
+        "evaluation_images": len(images), "evaluation_split": evaluation_split,
         "confidence_threshold": REVIEW_CONFIDENCE, "iou_threshold": REVIEW_IOU,
     }
 
 
-def predict_validation(artifact: Path, root: Path, images: list, classes: list):
+def predict_validation(artifact: Path, root: Path, images: list, classes: list, split="val"):
     try:
         import onnxruntime
         from ultralytics import YOLO
@@ -147,7 +148,7 @@ def predict_validation(artifact: Path, root: Path, images: list, classes: list):
         raise MLUnavailable("ONNX Runtime has no CPU execution provider.")
 
     def predict(image):
-        source = root / "images" / "val" / f"{image['id']}{image['suffix']}"
+        source = root / "images" / split / f"{image['id']}{image['suffix']}"
         return model.predict(str(source), device="cpu", imgsz=640, conf=0.001, verbose=False)[0]
 
     try:
@@ -173,9 +174,13 @@ def predict_validation(artifact: Path, root: Path, images: list, classes: list):
     return predictions, mean(latency), f"ONNX Runtime {onnxruntime.__version__} (CPU)"
 
 
-def evaluate_checkpoint(checkpoint, manifest, manifest_sha, benchmark_id):
+def evaluate_checkpoint(checkpoint, manifest, manifest_sha, benchmark_id, evaluation_split="val"):
     validate_training_snapshot(manifest, manifest_sha)
-    images = [image for image in manifest["images"] if image["split"] == "val"]
+    if evaluation_split not in {"val", "holdout"}:
+        raise ValueError("Evaluation supports the validation or reserved holdout split.")
+    if evaluation_split == "holdout" and not manifest.get("holdout_ratio", 0):
+        raise ValueError("The frozen dataset has no reserved holdout. Create a holdout snapshot and retrain.")
+    images = [image for image in manifest["images"] if image["split"] == evaluation_split]
     validation_ids = {image["id"] for image in images}
     classes = [category["name"] for category in manifest["categories"]]
     category_ids = {category["id"]: index for index, category in enumerate(manifest["categories"])}
@@ -186,21 +191,29 @@ def evaluate_checkpoint(checkpoint, manifest, manifest_sha, benchmark_id):
                 Detection(category_ids[annotation["category_id"]], box(*annotation["bbox"])),
             )
     if not labels:
-        raise ValueError("The frozen validation split needs at least one labeled object.")
+        raise ValueError(f"The frozen {evaluation_split} split needs at least one labeled object.")
 
     checkpoint_sha = checksum(checkpoint)
     artifact = None
     try:
         with TemporaryDirectory(prefix="visionstudio-evaluation-") as directory:
             root = Path(directory)
-            materialize_training_snapshot(manifest, manifest_sha, dataset_version_service.SNAPSHOT_BLOBS, root)
+            materialize_training_snapshot(
+                manifest, manifest_sha, dataset_version_service.SNAPSHOT_BLOBS, root,
+                include_holdout=evaluation_split == "holdout",
+            )
             record = export_model(checkpoint, f"benchmark-{benchmark_id}", "onnx")
             artifact = Path(record["path"])
             artifact_sha = checksum(artifact)
-            predictions, latency, runtime = predict_validation(artifact, root, images, classes)
+            if evaluation_split == "val":
+                predictions, latency, runtime = predict_validation(artifact, root, images, classes)
+            else:
+                predictions, latency, runtime = predict_validation(
+                    artifact, root, images, classes, split=evaluation_split,
+                )
             if checkpoint_sha != checksum(checkpoint) or artifact_sha != checksum(artifact):
                 raise ValueError("The checkpoint or export changed during evaluation. Run the benchmark again.")
-            report = summarize_detections(classes, images, labels, predictions)
+            report = summarize_detections(classes, images, labels, predictions, evaluation_split)
         report.update(runtime=runtime, latency_ms=latency, size_mb=record["size_mb"])
         return {
             "dataset_sha256": manifest_sha, "checkpoint_sha256": checkpoint_sha,
@@ -230,6 +243,9 @@ def benchmark_response(result, evaluation):
         "measurement_status": "measured",
         "dataset_sha256": evaluation.dataset_sha256,
         "validation_images": evaluation.report["validation_images"],
+        "evaluation_images": evaluation.report.get("evaluation_images", evaluation.report["validation_images"]),
+        "evaluation_split": evaluation.report.get("evaluation_split", "val"),
+        "dataset_version_id": evaluation.report.get("dataset_version_id"),
         "runtime": evaluation.report["runtime"],
     })
 

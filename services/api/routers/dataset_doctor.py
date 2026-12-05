@@ -43,7 +43,7 @@ async def doctor_report(project_id: str, db: AsyncSession = Depends(get_db)):
     return {
         **findings,
         "version": {"id": version.id, "number": version.version, "sha256": version.sha256,
-                    "train_ratio": version.train_ratio} if version else None,
+                    "train_ratio": version.train_ratio, "holdout_ratio": version.holdout_ratio} if version else None,
     }
 
 

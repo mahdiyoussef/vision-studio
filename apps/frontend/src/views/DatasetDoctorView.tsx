@@ -14,7 +14,7 @@ interface Props {
 }
 
 const reasonNames = { visual: 'Visually similar', group: 'Shared capture group', exact: 'Identical image bytes' };
-const splitNames = { train: 'Training', val: 'Validation', test: 'Test' };
+const splitNames = { train: 'Training', val: 'Validation', holdout: 'Reserved holdout' };
 
 function ImageComparison({ image, onOpenImage }: { image: DoctorImage; onOpenImage: Props['onOpenImage'] }) {
   const [unavailable, setUnavailable] = useState(false);
@@ -131,7 +131,9 @@ export function DatasetDoctorView({ projectId, onOpenProjects, onOpenImage }: Pr
               <p>{report.version ? `Dataset v${report.version.number}` : 'Create a dataset snapshot to audit split leakage.'}</p>
               <p>Capture group changes apply when you create a new snapshot. Training runs keep their original dataset versions.</p>
               <Button size="sm" disabled={busy || loading || !report.image_count} onClick={() => void action(async () => {
-                const version = await createDatasetVersion(projectId, 'Dataset doctor review', report.version?.train_ratio);
+                const version = await createDatasetVersion(
+                  projectId, 'Dataset doctor review', report.version?.train_ratio, report.version?.holdout_ratio,
+                );
                 setNotice(`Dataset v${version.version} is available for review and training.`);
                 setRefresh((value) => value + 1);
               })}>Create snapshot</Button>

@@ -22,7 +22,7 @@ async def snapshot_dataset(project_id: str, body: DatasetVersionCreate, db: Asyn
     if not res.scalars().first():
         raise HTTPException(status_code=404, detail="Project not found")
     try:
-        row = await create_dataset_version(project_id, body.description, body.train_ratio, db)
+        row = await create_dataset_version(project_id, body.description, body.train_ratio, db, body.holdout_ratio)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
     return DatasetVersionResponse.model_validate(row)

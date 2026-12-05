@@ -5,13 +5,13 @@ export interface DatasetVersion {
   id: string; project_id: string; version: number;
   description?: string; sha256: string;
   image_count: number; annotation_count: number;
-  train_ratio: number; created_at: string;
+  train_ratio: number; holdout_ratio: number; created_at: string;
 }
 export const fetchDatasetVersions = (pid: string) =>
   req<DatasetVersion[]>(`/projects/${pid}/dataset-versions`);
-export const createDatasetVersion = (pid: string, description?: string, train_ratio = 0.8) =>
+export const createDatasetVersion = (pid: string, description?: string, train_ratio = 0.8, holdout_ratio = 0.1) =>
   req<DatasetVersion>(`/projects/${pid}/dataset-versions`, {
-    method: 'POST', body: JSON.stringify({ description, train_ratio }),
+    method: 'POST', body: JSON.stringify({ description, train_ratio, holdout_ratio }),
   });
 
 // --- Training presets + compare ---
@@ -35,6 +35,18 @@ export const updateModelStage = (mid: string, stage: string | null) =>
   req<ModelVersion>(`/models/${mid}/stage`, {
     method: 'PATCH', body: JSON.stringify({ stage }),
   });
+export interface ReleasePolicy {
+  min_map50: number | null;
+  min_map50_95: number | null;
+  max_latency_ms: number | null;
+  max_size_mb: number | null;
+}
+export const fetchReleasePolicy = (projectId: string) =>
+  req<ReleasePolicy>(`/projects/${projectId}/release-policy`);
+export const saveReleasePolicy = (projectId: string, policy: ReleasePolicy) =>
+  req<ReleasePolicy>(`/projects/${projectId}/release-policy`, {
+    method: 'PUT', body: JSON.stringify(policy),
+  });
 export interface ModelCard {
   model: ModelVersion;
   run_name: string;
@@ -46,6 +58,12 @@ export interface ModelCard {
   history: {
     model_id: string; replaced_model_id: string | null; evaluation_id: string | null;
     from_stage: string | null; to_stage: string | null; action: string; created_at: string;
+    release_evidence: {
+      artifact_sha256: string;
+      policy: Partial<ReleasePolicy>;
+      checks: Record<string, { limit: number; measured: number | null; passed: boolean }>;
+      passed: boolean;
+    } | null;
   }[];
 }
 export const fetchModelCard = (modelId: string) => req<ModelCard>(`/models/${modelId}/card`);
@@ -116,11 +134,14 @@ export interface BenchmarkResult {
   id: string; training_run_id: string | null; model_version_id: string | null;
   format: string; device: string; map50: number; map50_95: number; latency_ms: number; size_mb: number;
   measurement_status: 'measured' | 'unverified'; dataset_sha256: string | null;
-  runtime: string | null; validation_images: number | null;
+  runtime: string | null; validation_images: number | null; evaluation_images?: number | null;
+  evaluation_split?: 'val' | 'holdout'; dataset_version_id?: string | null;
 }
-export const runBenchmark = (projectId: string, runId: string) =>
+export const runBenchmark = (projectId: string, runId: string, split: 'val' | 'holdout' = 'val') =>
   req<BenchmarkResult[]>(`/projects/${projectId}/benchmark?training_run_id=${encodeURIComponent(runId)}`, {
-    method: 'POST', body: JSON.stringify({ formats: ['onnx'] }),
+    method: 'POST', body: JSON.stringify({
+      formats: ['onnx'], ...(split === 'holdout' ? { evaluation_split: split } : {}),
+    }),
   });
 export const fetchBenchmarks = (projectId: string) => req<BenchmarkResult[]>(`/projects/${projectId}/benchmarks`);
 
@@ -139,7 +160,8 @@ export const dismissLintFlag = (projectId: string, flagId: string, reason: strin
   req<LintFlag>(`/projects/${projectId}/lint/${flagId}/dismiss`, { method: 'PATCH', body: JSON.stringify({ reason }) });
 
 export interface ConfusionMatrixData {
-  training_run_id: string; classes: string[]; matrix: number[][]; background_row?: number[]; background_col?: number[];
+  training_run_id: string; evaluation_split?: 'val' | 'holdout'; dataset_version_id?: string | null;
+  dataset_sha256?: string | null; classes: string[]; matrix: number[][]; background_row?: number[]; background_col?: number[];
   curve_classes: string[];
 }
 export const fetchConfusionMatrix = (runId: string) =>
@@ -149,7 +171,8 @@ export const fetchPRCurve = (runId: string, className: string) =>
     `/training-runs/${runId}/metrics/pr-curves/${encodeURIComponent(className)}`
   );
 export interface PredictionErrors {
-  confidence_threshold: number; iou_threshold: number;
+  confidence_threshold: number; iou_threshold: number; evaluation_split?: 'val' | 'holdout';
+  dataset_version_id?: string | null; dataset_sha256?: string | null;
   images: {
     image_id: number; media_id: string | null; filename: string;
     false_positives: Record<string, number>; misses: Record<string, number>;

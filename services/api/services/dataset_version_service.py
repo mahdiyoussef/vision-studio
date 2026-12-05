@@ -11,7 +11,7 @@ from sqlalchemy import func, update
 
 from services.api.models import DatasetVersion, Project
 from services.api.services.export_service import export_coco
-from services.api.services.frozen_dataset import FORMAT, freeze_dataset, manifest_hash
+from services.api.services.frozen_dataset import SUPPORTED_FORMATS, freeze_dataset, manifest_hash
 
 STORAGE_DIR = os.path.abspath("./storage")
 VERSIONS_DIR = os.path.join(STORAGE_DIR, "versions")
@@ -26,6 +26,7 @@ async def create_dataset_version(
     description: Optional[str],
     train_ratio: float,
     db: AsyncSession,
+    holdout_ratio: float = 0.0,
 ) -> DatasetVersion:
     stmt = select(Project).where(Project.id == project_id)
     res = await db.execute(stmt)
@@ -34,7 +35,7 @@ async def create_dataset_version(
         raise ValueError("Project not found")
 
     coco = await export_coco(project_id, train_ratio, db, training_snapshot=True)
-    full_manifest = await asyncio.to_thread(freeze_dataset, coco, train_ratio, SNAPSHOT_BLOBS)
+    full_manifest = await asyncio.to_thread(freeze_dataset, coco, train_ratio, SNAPSHOT_BLOBS, holdout_ratio)
     sha = manifest_hash(full_manifest)
     image_count = len(full_manifest["images"])
     annotation_count = len(full_manifest["annotations"])
@@ -65,6 +66,7 @@ async def create_dataset_version(
         image_count=image_count,
         annotation_count=annotation_count,
         train_ratio=train_ratio,
+        holdout_ratio=holdout_ratio,
     )
     db.add(version_row)
     await db.commit()
@@ -115,7 +117,7 @@ def _stable_snapshot_rows(manifest: dict):
 
 
 def _image_differences(before: dict, after: dict) -> list[dict]:
-    if before.get("format") != FORMAT or after.get("format") != FORMAT:
+    if before.get("format") not in SUPPORTED_FORMATS or after.get("format") not in SUPPORTED_FORMATS:
         return []
     old_images, old_annotations = _stable_snapshot_rows(before)
     new_images, new_annotations = _stable_snapshot_rows(after)

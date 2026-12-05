@@ -92,6 +92,9 @@ class LintReportResponse(BaseModel):
 
 class ConfusionMatrixResponse(BaseModel):
     training_run_id: str
+    evaluation_split: Literal["val", "holdout"] = "val"
+    dataset_version_id: Optional[str] = None
+    dataset_sha256: Optional[str] = None
     classes: List[str]
     matrix: List[List[int]]
     background_row: Optional[List[int]] = None
@@ -106,6 +109,9 @@ class PRCurvePointResponse(BaseModel):
 
 class PRCurveResponse(BaseModel):
     training_run_id: str
+    evaluation_split: Literal["val", "holdout"] = "val"
+    dataset_version_id: Optional[str] = None
+    dataset_sha256: Optional[str] = None
     class_name: str
     auc: float
     points: List[PRCurvePointResponse]
@@ -391,6 +397,13 @@ class TrainingRunCancelResponse(BaseModel):
 class DatasetVersionCreate(InputModel):
     description: Optional[str] = Field(default=None, max_length=10000)
     train_ratio: float = Field(default=0.8, ge=0.1, le=0.95)
+    holdout_ratio: float = Field(default=0.0, ge=0, le=0.5)
+
+    @model_validator(mode="after")
+    def ratios_leave_validation_split(self):
+        if self.train_ratio + self.holdout_ratio >= 1:
+            raise ValueError("Training and holdout ratios must leave a non-empty validation split.")
+        return self
 
 
 class DatasetVersionResponse(BaseModel):
@@ -402,6 +415,7 @@ class DatasetVersionResponse(BaseModel):
     image_count: int
     annotation_count: int
     train_ratio: float
+    holdout_ratio: float
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -554,6 +568,7 @@ class ExportRecordResponse(BaseModel):
 class BenchmarkRunRequest(InputModel):
     formats: List[str] = Field(default_factory=lambda: ["onnx"], min_length=1, max_length=8)
     model_version_id: ResourceId | None = None
+    evaluation_split: Literal["val", "holdout"] = "val"
 
 
 class BenchmarkResultResponse(BaseModel):
@@ -570,6 +585,9 @@ class BenchmarkResultResponse(BaseModel):
     created_at: datetime
     measurement_status: Literal["measured", "unverified"] = "unverified"
     validation_images: Optional[int] = None
+    evaluation_images: Optional[int] = None
+    evaluation_split: Literal["val", "holdout"] = "val"
+    dataset_version_id: Optional[str] = None
     dataset_sha256: Optional[str] = None
     runtime: Optional[str] = None
 
@@ -588,12 +606,16 @@ class EvaluationErrorsResponse(BaseModel):
     images: List[EvaluationImageErrors]
     confidence_threshold: float
     iou_threshold: float
+    evaluation_split: Literal["val", "holdout"] = "val"
+    dataset_version_id: Optional[str] = None
+    dataset_sha256: Optional[str] = None
 
 
 class ModelStageChangeResponse(BaseModel):
     model_id: str
     replaced_model_id: Optional[str]
     evaluation_id: Optional[str]
+    release_evidence: Optional[Dict[str, Any]] = None
     from_stage: Optional[str]
     to_stage: Optional[str]
     action: str
@@ -611,6 +633,13 @@ class ModelCardResponse(BaseModel):
     evaluation: Optional[BenchmarkResultResponse] = None
     history: List[ModelStageChangeResponse]
     rollback_model_id: Optional[str] = None
+
+
+class ReleasePolicy(InputModel):
+    min_map50: UnitInterval | None = None
+    min_map50_95: UnitInterval | None = None
+    max_latency_ms: float | None = Field(default=None, gt=0)
+    max_size_mb: float | None = Field(default=None, gt=0)
 
 
 # --- v1.1 Feature Schemas ---

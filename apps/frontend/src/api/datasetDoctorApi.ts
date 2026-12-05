@@ -4,7 +4,7 @@ export interface DoctorImage {
   id: string;
   filename: string;
   capture_group: string | null;
-  split: 'train' | 'val' | 'test' | null;
+  split: 'train' | 'val' | 'holdout' | null;
 }
 
 export interface DoctorPair {
@@ -25,7 +25,7 @@ export interface DoctorReport {
   leakage_count: number;
   image_count: number;
   scanned: number;
-  version: { id: string; number: number; sha256: string; train_ratio: number } | null;
+  version: { id: string; number: number; sha256: string; train_ratio: number; holdout_ratio: number } | null;
 }
 
 const doctorPath = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/dataset-doctor`;

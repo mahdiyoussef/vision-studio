@@ -49,7 +49,7 @@ With the same optional runtime, `VISIONSTUDIO_TEST_REAL_CPU=1 npm run test:e2e:t
 
 ## Open acceptance checks
 
-- Provide an ML-enabled desktop installer and exercise real CPU interruption and recovery using its bundled backend.
+- Build and test the ML-enabled package on supported operating systems, then exercise real CPU interruption and recovery using its bundled backend.
 - Verify signed Windows and macOS packages and additional supported inference devices.
 
 ## Annotation interchange and inference jobs

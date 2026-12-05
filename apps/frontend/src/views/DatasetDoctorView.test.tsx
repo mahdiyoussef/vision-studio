@@ -14,7 +14,7 @@ it('opens a missing image and merges a candidate pair from the comparison', asyn
     class_counts: [{ label: 'Roof', count: 0 }], missing: ['a'], missing_count: 1,
     pairs: [{ a: 'a', b: 'b', reasons: ['visual'], distance: 2, leakage: true }],
     pair_count: 1, leakage_count: 1, image_count: 2, scanned: 2,
-    version: { id: 'v1', number: 1, sha256: 'hash', train_ratio: 0.8 },
+    version: { id: 'v1', number: 1, sha256: 'hash', train_ratio: 0.8, holdout_ratio: 0.1 },
   };
   vi.mocked(fetchDatasetDoctor).mockResolvedValue(report);
   vi.mocked(mergeCaptureGroups).mockResolvedValue({ capture_group: 'review', image_count: 2 });

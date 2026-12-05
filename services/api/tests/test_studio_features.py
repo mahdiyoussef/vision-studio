@@ -44,6 +44,45 @@ async def test_dataset_snapshot_idempotent_and_manifest(client: AsyncClient):
 
 
 @pytest.mark.asyncio
+async def test_dataset_snapshot_persists_holdout_and_rejects_small_group_sets(client: AsyncClient):
+    project = await _make_project(client, "Holdout snapshot")
+    files = [
+        ("files", (f"sequence-{index}.png", _png_bytes((index * 30, 20, 10)), "image/png"))
+        for index in range(6)
+    ]
+    uploaded = await client.post(f"/projects/{project['id']}/media", files=files)
+    assert uploaded.status_code == 200, uploaded.text
+
+    created = await client.post(
+        f"/projects/{project['id']}/dataset-versions",
+        json={"train_ratio": 0.8, "holdout_ratio": 0.1},
+    )
+    assert created.status_code == 201, created.text
+    version = created.json()
+    assert version["holdout_ratio"] == pytest.approx(0.1)
+    manifest_response = await client.get(f"/dataset-versions/{version['id']}/manifest")
+    splits = {image["split"] for image in manifest_response.json()["manifest"]["images"]}
+    assert splits == {"train", "val", "holdout"}
+
+    invalid_ratios = await client.post(
+        f"/projects/{project['id']}/dataset-versions",
+        json={"train_ratio": 0.9, "holdout_ratio": 0.1},
+    )
+    assert invalid_ratios.status_code == 422
+
+    small_project = await _make_project(client, "Too few groups")
+    await _upload(client, small_project["id"], 2)
+    insufficient = await client.post(
+        f"/projects/{small_project['id']}/dataset-versions",
+        json={"holdout_ratio": 0.1},
+    )
+    assert insufficient.status_code == 422
+    assert "three distinct capture groups" in insufficient.text
+    versions = await client.get(f"/projects/{small_project['id']}/dataset-versions")
+    assert versions.json() == []
+
+
+@pytest.mark.asyncio
 async def test_demo_training_with_dataset_version_creates_no_checkpoint(client: AsyncClient):
     proj = await _make_project(client, "TrainV Proj")
     await _upload(client, proj["id"], 2)

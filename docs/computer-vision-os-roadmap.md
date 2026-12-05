@@ -4,7 +4,7 @@ Make a computer vision task repeatable from the first image through a measured r
 
 The order reflects dependencies and the time a feature can save in an ordinary project. P0 covers the shortest complete workflows, including GeoAI. P1 deepens them. P2 expands to new data types, larger jobs, and teams. These are priorities for delivery, with hardware and labeling costs to be measured on representative projects.
 
-The Electron app already has guided setup, dataset snapshots, annotation review, model registration, ONNX evaluation, and sliced inference. The backlog extends those paths. The Rust migration remains the architecture for the desktop UI, catalog, and engine, with Python retaining ML and MLOps execution. Keep file formats, API contracts, and end-to-end acceptance fixtures portable between the Electron and Rust shells. [Electron feature backlog](electron-feature-backlog.md) · [Rust migration backlog](product-backlog.md)
+The Electron app already has guided setup, dataset snapshots, annotation review, model registration, ONNX evaluation, and sliced inference. The backlog extends those paths. The Rust migration remains the architecture for the desktop UI, catalog, and engine, with Python retaining ML and MLOps execution. Keep file formats, API contracts, and end-to-end acceptance fixtures portable between the Electron and Rust shells. See the [proposed 40-item Electron and Python API improvement backlog](electron-improvement-backlog.md), [Electron feature backlog](electron-feature-backlog.md), and [Rust migration backlog](product-backlog.md).
 
 ✓ marks a verified workflow. ◐ marks a delivered capability with open acceptance checks. Items without a mark remain in the backlog.
 

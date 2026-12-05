@@ -261,10 +261,21 @@ async def measured_report(run_id: str, db: AsyncSession):
     return rows[0][1].report
 
 
+def evaluation_context(report):
+    return {
+        "evaluation_split": report.get("evaluation_split", "val"),
+        "dataset_version_id": report.get("dataset_version_id"),
+        "dataset_sha256": report.get("dataset_sha256"),
+    }
+
+
 @router.get("/training-runs/{run_id}/metrics/confusion-matrix", response_model=ConfusionMatrixResponse)
 async def get_run_confusion_matrix(run_id: str, db: AsyncSession = Depends(get_db)):
     report = await measured_report(run_id, db)
-    return ConfusionMatrixResponse(training_run_id=run_id, curve_classes=list(report["curves"]), **report["confusion"])
+    return ConfusionMatrixResponse(
+        training_run_id=run_id, curve_classes=list(report["curves"]),
+        **evaluation_context(report), **report["confusion"],
+    )
 
 
 @router.get("/training-runs/{run_id}/metrics/pr-curves/{class_name:path}", response_model=PRCurveResponse)
@@ -272,8 +283,10 @@ async def get_run_pr_curve(run_id: str, class_name: str, db: AsyncSession = Depe
     report = await measured_report(run_id, db)
     curve = report["curves"].get(class_name)
     if curve is None:
-        raise HTTPException(status_code=404, detail="This class has no labeled validation objects.")
-    return PRCurveResponse(training_run_id=run_id, class_name=class_name, **curve)
+        raise HTTPException(status_code=404, detail="This class has no labeled objects in the evaluated split.")
+    return PRCurveResponse(
+        training_run_id=run_id, class_name=class_name, **evaluation_context(report), **curve,
+    )
 
 
 @router.get("/training-runs/{run_id}/metrics/prediction-errors", response_model=EvaluationErrorsResponse)
@@ -281,7 +294,7 @@ async def get_prediction_errors(run_id: str, db: AsyncSession = Depends(get_db))
     report = await measured_report(run_id, db)
     return EvaluationErrorsResponse(
         images=report["errors"], confidence_threshold=report["confidence_threshold"],
-        iou_threshold=report["iou_threshold"],
+        iou_threshold=report["iou_threshold"], **evaluation_context(report),
     )
 
 

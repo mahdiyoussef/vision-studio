@@ -11,7 +11,9 @@ from tempfile import NamedTemporaryFile
 import yaml
 from services.api.services.export_service import format_yolo_box
 
-FORMAT = "visionstudio.frozen-dataset.v1"
+FORMAT_V1 = "visionstudio.frozen-dataset.v1"
+FORMAT = "visionstudio.frozen-dataset.v2"
+SUPPORTED_FORMATS = {FORMAT_V1, FORMAT}
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 BLOCK_SIZE = 1024 * 1024
 
@@ -74,7 +76,24 @@ def _capture_groups(images: list[dict]) -> list[list[int]]:
     return sorted(groups.values(), key=lambda group: min(images[i]["sha256"] for i in group))
 
 
-def freeze_dataset(coco: dict, train_ratio: float, blobs: Path) -> dict:
+def _split_group_counts(group_count: int, train_ratio: float, holdout_ratio: float) -> tuple[int, int, int]:
+    val_ratio = 1 - train_ratio - holdout_ratio
+    ratios = (train_ratio, val_ratio, holdout_ratio)
+    ideals = [group_count * ratio for ratio in ratios]
+    counts = [max(1, int(ideal)) for ideal in ideals]
+    while sum(counts) > group_count:
+        candidates = [index for index, count in enumerate(counts) if count > 1]
+        index = max(candidates, key=lambda item: (counts[item] - ideals[item], -item))
+        counts[index] -= 1
+    while sum(counts) < group_count:
+        index = max(range(3), key=lambda item: (ideals[item] - counts[item], -item))
+        counts[index] += 1
+    return counts[0], counts[1], counts[2]
+
+
+def freeze_dataset(coco: dict, train_ratio: float, blobs: Path, holdout_ratio: float = 0.0) -> dict:
+    if not 0 < train_ratio < 1 or not 0 <= holdout_ratio < 1 or train_ratio + holdout_ratio >= 1:
+        raise ValueError("The training and holdout ratios must leave a non-empty validation split.")
     blobs.mkdir(parents=True, exist_ok=True)
     images = []
     for item in coco["images"]:
@@ -89,19 +108,45 @@ def freeze_dataset(coco: dict, train_ratio: float, blobs: Path) -> dict:
         })
 
     groups = _capture_groups(images)
-    count = min(len(groups) - 1, max(1, int(len(groups) * train_ratio))) if len(groups) > 1 else len(groups)
+    if holdout_ratio:
+        if len(groups) < 3:
+            raise ValueError("A reserved holdout requires at least three distinct capture groups.")
+        train_count, val_count, _ = _split_group_counts(len(groups), train_ratio, holdout_ratio)
+    else:
+        train_count = min(len(groups) - 1, max(1, int(len(groups) * train_ratio))) if len(groups) > 1 else len(groups)
+        val_count = len(groups) - train_count
     for index, group in enumerate(groups):
+        split = "train" if index < train_count else "val" if index < train_count + val_count else "holdout"
         for image_index in group:
-            images[image_index]["split"] = "train" if index < count else "val"
-    return {**coco, "format": FORMAT, "train_ratio": train_ratio, "images": images}
+            images[image_index]["split"] = split
+    return {
+        **coco, "format": FORMAT, "train_ratio": train_ratio, "holdout_ratio": holdout_ratio, "images": images,
+    }
 
 
 def validate_training_snapshot(manifest: dict, sha256: str):
-    if manifest.get("format") != FORMAT:
+    manifest_format = manifest.get("format")
+    if manifest_format not in SUPPORTED_FORMATS:
         raise ValueError("This dataset version has no frozen images. Create a new dataset version before training.")
     if manifest_hash(manifest) != sha256:
         raise ValueError("The frozen dataset manifest failed its integrity check.")
-    if {image["split"] for image in manifest["images"]} != {"train", "val"}:
+    images = manifest["images"]
+    if images and all("sha256" in image for image in images) and any(
+        len({images[index]["split"] for index in group}) > 1 for group in _capture_groups(images)
+    ):
+        raise ValueError("Identical image bytes and capture groups must remain in a single split.")
+    expected_splits = {"train", "val"}
+    if manifest_format == FORMAT and manifest.get("holdout_ratio", 0):
+        holdout_ratio = manifest["holdout_ratio"]
+        train_ratio = manifest.get("train_ratio")
+        if (
+            isinstance(holdout_ratio, bool) or not isinstance(holdout_ratio, (int, float))
+            or isinstance(train_ratio, bool) or not isinstance(train_ratio, (int, float))
+            or holdout_ratio <= 0 or train_ratio <= 0 or train_ratio + holdout_ratio >= 1
+        ):
+            raise ValueError("The frozen dataset split ratios are invalid.")
+        expected_splits.add("holdout")
+    if {image["split"] for image in manifest["images"]} != expected_splits:
         raise ValueError("Add images from at least two distinct capture groups and create a new dataset version.")
 
 
@@ -132,6 +177,7 @@ def _augment_training_image(location: Path, annotations: list[dict], checksum: s
 
 def materialize_training_snapshot(
     manifest: dict, sha256: str, blobs: Path, destination: Path, recipe: dict | None = None,
+    include_holdout: bool = False,
 ) -> Path:
     validate_training_snapshot(manifest, sha256)
     if recipe is not None:
@@ -144,11 +190,15 @@ def materialize_training_snapshot(
     for annotation in manifest["annotations"]:
         labels[annotation["image_id"]].append(annotation)
 
-    for split in ("train", "val"):
+    has_holdout = "holdout" in {image["split"] for image in manifest["images"]}
+    splits = ("train", "val", "holdout") if include_holdout and has_holdout else ("train", "val")
+    for split in splits:
         (destination / "images" / split).mkdir(parents=True, exist_ok=True)
         (destination / "labels" / split).mkdir(parents=True, exist_ok=True)
 
     for image in manifest["images"]:
+        if image["split"] == "holdout" and not include_holdout:
+            continue
         checksum = image["sha256"]
         if not re.fullmatch(r"[0-9a-f]{64}", checksum) or image["suffix"] not in IMAGE_SUFFIXES:
             raise ValueError("The snapshot contains an invalid image reference.")
@@ -175,10 +225,13 @@ def materialize_training_snapshot(
         label.write_text("".join(lines), encoding="utf-8")
 
     data_yaml = destination / "data.yaml"
-    data_yaml.write_text(yaml.safe_dump({
+    data_config = {
         "path": str(destination.resolve()),
         "train": "images/train",
         "val": "images/val",
         "names": {index: cls["name"] for index, cls in enumerate(manifest["categories"])},
-    }), encoding="utf-8")
+    }
+    if include_holdout and has_holdout:
+        data_config["test"] = "images/holdout"
+    data_yaml.write_text(yaml.safe_dump(data_config), encoding="utf-8")
     return data_yaml

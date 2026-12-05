@@ -8,6 +8,7 @@ import { Database, History, GitCompare } from 'lucide-react';
 export const DatasetVersions: React.FC<{ projectId?: string; onSelect?: (v: DatasetVersion | null) => void; onOpenImage?: (mediaId: string, annotationId?: string) => void }> = ({ projectId, onSelect, onOpenImage }) => {
   const [versions, setVersions] = useState<DatasetVersion[]>([]);
   const [desc, setDesc] = useState('');
+  const [holdoutRatio, setHoldoutRatio] = useState('0.1');
   const [snapshotting, setSnapshotting] = useState(false);
   const [snapshotError, setSnapshotError] = useState('');
   const [selectedId, setSelectedId] = useState<string>('');
@@ -24,7 +25,7 @@ export const DatasetVersions: React.FC<{ projectId?: string; onSelect?: (v: Data
     setSnapshotting(true);
     setSnapshotError('');
     try {
-      const version = await createDatasetVersion(projectId, desc.trim() || undefined);
+      const version = await createDatasetVersion(projectId, desc.trim() || undefined, 0.8, Number(holdoutRatio));
       setDesc('');
       await load();
       setSelectedId(version.id);
@@ -58,6 +59,14 @@ export const DatasetVersions: React.FC<{ projectId?: string; onSelect?: (v: Data
       </div>
       <div className="flex gap-2">
         <Input aria-label="Snapshot description" value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="e.g. added night images" className="bg-slate-950 border-slate-800 text-xs h-8" data-testid="input-snapshot-desc" />
+        <label className="sr-only" htmlFor="snapshot-holdout-ratio">Reserved holdout</label>
+        <select id="snapshot-holdout-ratio" aria-label="Reserved holdout" value={holdoutRatio}
+          onChange={(event) => setHoldoutRatio(event.target.value)}
+          className="bg-slate-950 border border-slate-800 rounded-md px-2 text-xs text-slate-200">
+          <option value="0.1">10% holdout</option>
+          <option value="0.2">20% holdout</option>
+          <option value="0">No holdout (exploration)</option>
+        </select>
         <Button size="sm" variant="outline" onClick={handleSnapshot} disabled={snapshotting} data-testid="btn-snapshot">
           {snapshotting ? 'Capturing…' : 'Snapshot'}
         </Button>
@@ -72,6 +81,7 @@ export const DatasetVersions: React.FC<{ projectId?: string; onSelect?: (v: Data
             <button aria-pressed={selectedId === v.id} onClick={() => { setSelectedId(v.id); onSelect?.(v); }}
               className={`flex-1 text-left p-2 rounded-lg border ${selectedId === v.id ? 'border-brand-500/50 bg-brand-600/10' : 'border-slate-800 bg-slate-950/40 hover:border-slate-700'}`}>
               <div className="text-xs font-semibold text-slate-200 flex items-center gap-2"><History className="h-3 w-3" /> v{v.version} · {v.image_count} imgs · {v.annotation_count} anns</div>
+              <div className="text-[11px] text-slate-400">{Math.round(v.train_ratio * 100)}% train · {Math.round((1 - v.train_ratio - v.holdout_ratio) * 100)}% validation · {Math.round(v.holdout_ratio * 100)}% holdout</div>
               <div className="text-[11px] text-slate-400 font-mono truncate">{v.sha256.slice(0, 12)}… {v.description || ''}</div>
             </button>
             {i + 1 < versions.length && (

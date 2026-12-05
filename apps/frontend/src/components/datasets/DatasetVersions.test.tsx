@@ -10,7 +10,7 @@ vi.mock('@/api/studioApi', () => ({
 
 const version = {
   id: 'dataset', project_id: 'project', version: 1, image_count: 2, annotation_count: 3,
-  sha256: 'frozen-checksum', train_ratio: 0.8, created_at: '2026-11-19T00:00:00Z',
+  sha256: 'frozen-checksum', train_ratio: 0.8, holdout_ratio: 0.1, created_at: '2026-11-19T00:00:00Z',
 };
 
 beforeEach(() => {
@@ -24,10 +24,11 @@ it('captures and selects the pinned version', async () => {
   const select = vi.fn();
   render(<DatasetVersions projectId="project" onSelect={select} />);
   expect(screen.getByRole('button', { name: 'Capture project at training launch' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('combobox', { name: 'Reserved holdout' })).toHaveValue('0.1');
   fireEvent.change(screen.getByRole('textbox', { name: 'Snapshot description' }), { target: { value: '  Baseline  ' } });
   fireEvent.click(screen.getByRole('button', { name: 'Snapshot' }));
   await waitFor(() => expect(select).toHaveBeenCalledWith(version));
-  expect(createDatasetVersion).toHaveBeenCalledWith('project', 'Baseline');
+  expect(createDatasetVersion).toHaveBeenCalledWith('project', 'Baseline', 0.8, 0.1);
   expect(screen.getByRole('button', { name: /v1 · 2 imgs/ })).toHaveAttribute('aria-pressed', 'true');
 });
 

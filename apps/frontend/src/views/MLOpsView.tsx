@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { compareRuns, fetchBenchmarks, fetchModels, registerModel, runBenchmark, runExports, updateModelStage, fetchModelUsage, createApiKey, type BenchmarkResult, type ModelVersion, reRunFromSnapshot } from '@/api/studioApi';
+import { compareRuns, fetchBenchmarks, fetchModels, fetchReleasePolicy, registerModel, runBenchmark, runExports, saveReleasePolicy, updateModelStage, fetchModelUsage, createApiKey, type BenchmarkResult, type ModelVersion, type ReleasePolicy, reRunFromSnapshot } from '@/api/studioApi';
 import { fetchTrainingRuns, type TrainingRun } from '@/api/trainingApi';
 import { Button } from '@/components/ui/button';
 import { WorkspaceHeading } from '@/components/WorkspaceHeading';
@@ -11,14 +11,20 @@ import { EdgeExportModal } from '@/components/training/EdgeExportModal';
 import { ModelCardDialog } from '@/components/training/ModelCardDialog';
 import { GitCompare, Package, ArrowUpRight, KeyRound, Table, RotateCcw, ScanLine, Cpu } from 'lucide-react';
 
+const EMPTY_RELEASE_POLICY: ReleasePolicy = {
+  min_map50: null, min_map50_95: null, max_latency_ms: null, max_size_mb: null,
+};
+
 export const MLOpsView: React.FC<{ projectId?: string; onOpenImage?: (mediaId: string) => void }> = ({ projectId, onOpenImage }) => {
   const [runs, setRuns] = useState<TrainingRun[]>([]);
   const [sel, setSel] = useState<string[]>([]);
   const [cmp, setCmp] = useState<any>(null);
   const [models, setModels] = useState<ModelVersion[]>([]);
   const [benches, setBenches] = useState<BenchmarkResult[]>([]);
+  const [releasePolicy, setReleasePolicy] = useState<ReleasePolicy>(EMPTY_RELEASE_POLICY);
+  const [savingPolicy, setSavingPolicy] = useState(false);
   const [benchmarkRunId, setBenchmarkRunId] = useState('');
-  const [measuring, setMeasuring] = useState(false);
+  const [measuringSplit, setMeasuringSplit] = useState<'val' | 'holdout' | null>(null);
   const [usage, setUsage] = useState<any>(null);
   const [apiKey, setApiKey] = useState('');
   const [error, setError] = useState('');
@@ -29,13 +35,18 @@ export const MLOpsView: React.FC<{ projectId?: string; onOpenImage?: (mediaId: s
   const [cardModelId, setCardModelId] = useState<string | null>(null);
   const [explainingModelId, setExplainingModelId] = useState<string | null>(null);
   const [edgeExportModelId, setEdgeExportModelId] = useState<string | null>(null);
+  const measuring = measuringSplit !== null;
 
   const load = async () => {
     if (!projectId) return;
     try {
-      setRuns(await fetchTrainingRuns(projectId));
-      setModels(await fetchModels(projectId));
-      setBenches(await fetchBenchmarks(projectId));
+      const [nextRuns, nextModels, nextBenches, nextPolicy] = await Promise.all([
+        fetchTrainingRuns(projectId), fetchModels(projectId), fetchBenchmarks(projectId), fetchReleasePolicy(projectId),
+      ]);
+      setRuns(nextRuns);
+      setModels(nextModels);
+      setBenches(nextBenches);
+      setReleasePolicy(nextPolicy);
     } catch (reason) { reportError(reason); }
   };
   useEffect(() => { load(); }, [projectId]);
@@ -76,18 +87,38 @@ export const MLOpsView: React.FC<{ projectId?: string; onOpenImage?: (mediaId: s
       setExporting(false);
     }
   }
-  async function measureOnnx() {
+  async function measureOnnx(split: 'val' | 'holdout') {
     if (!projectId || !benchmarkRunId || measuring) return;
-    setMeasuring(true);
+    setMeasuringSplit(split);
     setError('');
     try {
-      const results = await runBenchmark(projectId, benchmarkRunId);
+      const results = split === 'val'
+        ? await runBenchmark(projectId, benchmarkRunId)
+        : await runBenchmark(projectId, benchmarkRunId, split);
       setBenches((previous) => [...results, ...previous]);
     } catch (reason) {
       reportError(reason);
     } finally {
-      setMeasuring(false);
+      setMeasuringSplit(null);
     }
+  }
+  async function submitReleasePolicy(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!projectId || savingPolicy) return;
+    setSavingPolicy(true);
+    setError('');
+    setNotice('');
+    try {
+      setReleasePolicy(await saveReleasePolicy(projectId, releasePolicy));
+      setNotice('Release quality policy saved.');
+    } catch (reason) {
+      reportError(reason);
+    } finally {
+      setSavingPolicy(false);
+    }
+  }
+  function setPolicyValue(key: keyof ReleasePolicy, value: string) {
+    setReleasePolicy((current) => ({ ...current, [key]: value === '' ? null : Number(value) }));
   }
   const doReplay = async (runId: string) => {
     if (!confirm('Re-run identical experiment from snapshot?')) return;
@@ -175,6 +206,34 @@ export const MLOpsView: React.FC<{ projectId?: string; onOpenImage?: (mediaId: s
           </div>
 
           <div className="panel space-y-3">
+            <h2 className="panel-title">Release quality policy</h2>
+            <p className="text-xs text-slate-400">
+              Blank limits are not enforced. Saved limits are checked against the exact evaluated artifact before promotion.
+            </p>
+            <form aria-label="Release quality policy" className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => void submitReleasePolicy(event)}>
+              <label className="grid gap-1 text-xs text-slate-300">
+                Minimum mAP50
+                <input aria-label="Minimum mAP50" className="rounded border border-slate-700 bg-slate-950 p-2 text-slate-100" type="number" min="0" max="1" step="0.01" value={releasePolicy.min_map50 ?? ''} onChange={(event) => setPolicyValue('min_map50', event.target.value)} />
+              </label>
+              <label className="grid gap-1 text-xs text-slate-300">
+                Minimum mAP50–95
+                <input aria-label="Minimum mAP50–95" className="rounded border border-slate-700 bg-slate-950 p-2 text-slate-100" type="number" min="0" max="1" step="0.01" value={releasePolicy.min_map50_95 ?? ''} onChange={(event) => setPolicyValue('min_map50_95', event.target.value)} />
+              </label>
+              <label className="grid gap-1 text-xs text-slate-300">
+                Maximum latency (ms/image)
+                <input aria-label="Maximum latency (ms/image)" className="rounded border border-slate-700 bg-slate-950 p-2 text-slate-100" type="number" min="0.001" step="0.1" value={releasePolicy.max_latency_ms ?? ''} onChange={(event) => setPolicyValue('max_latency_ms', event.target.value)} />
+              </label>
+              <label className="grid gap-1 text-xs text-slate-300">
+                Maximum model size (MB)
+                <input aria-label="Maximum model size (MB)" className="rounded border border-slate-700 bg-slate-950 p-2 text-slate-100" type="number" min="0.001" step="0.1" value={releasePolicy.max_size_mb ?? ''} onChange={(event) => setPolicyValue('max_size_mb', event.target.value)} />
+              </label>
+              <Button size="sm" type="submit" disabled={savingPolicy} className="w-fit sm:col-span-2">
+                {savingPolicy ? 'Saving policy…' : 'Save release policy'}
+              </Button>
+            </form>
+          </div>
+
+          <div className="panel space-y-3">
             <h2 className="panel-title flex items-center gap-2"><Package size={16} aria-hidden="true" /> Model registry ({models.length})</h2>
             {models.map((m) => (
               <div key={m.id} className="flex flex-wrap items-center gap-2 text-xs p-2 rounded border border-slate-800 bg-slate-950/40">
@@ -229,10 +288,15 @@ export const MLOpsView: React.FC<{ projectId?: string; onOpenImage?: (mediaId: s
                   ))}
                 </select>
               </label>
-              <Button size="sm" variant="outline" disabled={!benchmarkRunId || measuring} onClick={measureOnnx}>Measure ONNX on CPU</Button>
+              <Button size="sm" variant="outline" disabled={!benchmarkRunId || measuring}
+                onClick={() => void measureOnnx('val')}>Measure ONNX on CPU</Button>
+              <Button size="sm" variant="outline" disabled={!benchmarkRunId || measuring}
+                onClick={() => void measureOnnx('holdout')}>Evaluate reserved holdout</Button>
             </div>
-            <p className="text-xs text-slate-400">Promotion requires a measured benchmark. Evaluation uses the run’s frozen validation images.</p>
-            {measuring && <p role="status" className="text-xs text-brand-300">Measuring the exported model on the frozen validation split.</p>}
+            <p className="text-xs text-slate-400">Validation supports iteration. When a snapshot reserves a holdout, promotion requires a measured evaluation on it.</p>
+            {measuring && <p role="status" className="text-xs text-brand-300">
+              {measuringSplit === 'holdout' ? 'Evaluating the exported model on the reserved holdout.' : 'Measuring the exported model on the frozen validation split.'}
+            </p>}
             {measured.length > 0 && (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs tabular-nums text-slate-300">
@@ -243,7 +307,7 @@ export const MLOpsView: React.FC<{ projectId?: string; onOpenImage?: (mediaId: s
                     <th scope="col" className="pr-3">mAP50–95</th>
                     <th scope="col" className="pr-3">Mean ms/image</th>
                     <th scope="col" className="pr-3">MiB</th>
-                    <th scope="col">Validation</th>
+                    <th scope="col">Evaluation</th>
                   </tr></thead>
                   <tbody>{measured.map((item) => (
                     <tr key={item.id} className="border-t border-slate-800">
@@ -252,7 +316,8 @@ export const MLOpsView: React.FC<{ projectId?: string; onOpenImage?: (mediaId: s
                       <td className="pr-3">{item.map50_95.toFixed(3)}</td>
                       <td className="pr-3">{item.latency_ms.toFixed(1)}</td>
                       <td className="pr-3">{item.size_mb.toFixed(2)}</td>
-                      <td>{item.validation_images} images <span className="block text-slate-400">{item.runtime}</span></td>
+                      <td>{item.evaluation_split === 'holdout' ? 'Holdout' : 'Validation'} · {item.evaluation_images ?? item.validation_images} images
+                        <span className="block text-slate-400">{item.runtime}</span></td>
                     </tr>
                   ))}</tbody>
                 </table>

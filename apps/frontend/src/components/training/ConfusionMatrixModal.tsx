@@ -70,10 +70,11 @@ export const ConfusionMatrixModal: React.FC<ConfusionMatrixModalProps> = ({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base font-semibold">
             <Table className="h-5 w-5 text-brand-400" />
-            Validation results · {runName}
+            {cmData?.evaluation_split === 'holdout' ? 'Holdout results' : 'Validation results'} · {runName}
           </DialogTitle>
           <DialogDescription className="text-xs text-slate-400">
-            Review detections against labels in the frozen validation split.
+            Review detections against labels in the frozen {cmData?.evaluation_split === 'holdout' ? 'reserved holdout' : 'validation'} split.
+            {cmData?.dataset_version_id && ` Dataset version ${cmData.dataset_version_id}.`}
           </DialogDescription>
         </DialogHeader>
 
@@ -156,7 +157,7 @@ export const ConfusionMatrixModal: React.FC<ConfusionMatrixModalProps> = ({
                   <TrendingUp className="h-4 w-4 text-emerald-400" /> Precision–recall at IoU 0.50
                 </h4>
                 <label className="flex items-center gap-2 text-xs text-slate-400">
-                  Validation class
+                  Class
                   <select
                     value={selectedClass}
                     onChange={(e) => setSelectedClass(e.target.value)}

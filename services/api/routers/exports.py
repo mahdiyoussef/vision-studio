@@ -44,12 +44,21 @@ async def run_benchmark(project_id: str, body: BenchmarkRunRequest, training_run
     dataset_id = run.dataset_version_id
     snapshot = await db.get(DatasetVersion, dataset_id) if dataset_id else None
     if snapshot is None or snapshot.project_id != project_id:
-        raise HTTPException(status_code=409, detail="The training run needs a frozen validation dataset.")
+        raise HTTPException(status_code=409, detail="The training run needs a frozen dataset version.")
     manifest, digest = snapshot.manifest, snapshot.sha256
+    if body.evaluation_split == "holdout" and not manifest.get("holdout_ratio", 0):
+        raise HTTPException(
+            status_code=409,
+            detail="This run has no reserved holdout. Create a holdout snapshot and retrain before release evaluation.",
+        )
     await db.rollback()
     benchmark_id = str(uuid4())
     try:
-        data = await asyncio.to_thread(evaluate_checkpoint, checkpoint, manifest, digest, benchmark_id)
+        data = await asyncio.to_thread(
+            evaluate_checkpoint, checkpoint, manifest, digest, benchmark_id, body.evaluation_split,
+        )
+        data["report"]["dataset_version_id"] = dataset_id
+        data["report"]["dataset_sha256"] = digest
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except MLUnavailable as error:

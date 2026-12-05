@@ -34,6 +34,7 @@ class Project(Base):
     task_type: Mapped[str] = mapped_column(String(50), nullable=False, default="detection")
     recipe_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    release_policy: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict, server_default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
 
@@ -208,6 +209,7 @@ class DatasetVersion(Base):
     image_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     annotation_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     train_ratio: Mapped[float] = mapped_column(nullable=False, default=0.8)
+    holdout_ratio: Mapped[float] = mapped_column(nullable=False, default=0.0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
 
 
@@ -270,6 +272,7 @@ class ModelStageChange(Base):
     model_id: Mapped[str] = mapped_column(ForeignKey("model_versions.id", ondelete="CASCADE"), index=True)
     replaced_model_id: Mapped[Optional[str]] = mapped_column(ForeignKey("model_versions.id", ondelete="SET NULL"))
     evaluation_id: Mapped[Optional[str]] = mapped_column(ForeignKey("model_evaluations.benchmark_id", ondelete="SET NULL"))
+    release_evidence: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     from_stage: Mapped[Optional[str]] = mapped_column(String(50))
     to_stage: Mapped[Optional[str]] = mapped_column(String(50))
     action: Mapped[str] = mapped_column(String(20), nullable=False)
