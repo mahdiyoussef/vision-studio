@@ -281,6 +281,21 @@ class BenchmarkResult(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
 
 
+class ExternalModelArtifact(Base):
+    __tablename__ = "external_model_artifacts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    format: Mapped[str] = mapped_column(String(32), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    file_path: Mapped[str] = mapped_column(Text, nullable=False)
+    metadata_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="verified")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+
+
 class ModelEvaluation(Base):
     __tablename__ = "model_evaluations"
 
@@ -458,6 +473,37 @@ class CameraRecord(Base):
     username_enc: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     password_enc: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     last_snapshot_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+
+
+class HyperparameterStudy(Base):
+    __tablename__ = "hyperparameter_studies"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    search_space: Mapped[dict] = mapped_column(JSON, nullable=False)
+    n_trials: Mapped[int] = mapped_column(nullable=False, default=10)
+    maximize_metric: Mapped[str] = mapped_column(String(100), nullable=False, default="val/mAP50")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="running")  # running | completed
+    backend: Mapped[str] = mapped_column(String(32), nullable=False, default="random")  # optuna | random
+    best_trial_id: Mapped[Optional[int]] = mapped_column(nullable=True)
+    best_params: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    best_value: Mapped[Optional[float]] = mapped_column(nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
+
+
+class HyperparameterTrial(Base):
+    __tablename__ = "hyperparameter_trials"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    study_id: Mapped[str] = mapped_column(String(36), ForeignKey("hyperparameter_studies.id", ondelete="CASCADE"), nullable=False, index=True)
+    trial_id: Mapped[int] = mapped_column(nullable=False)
+    params: Mapped[dict] = mapped_column(JSON, nullable=False)
+    value: Mapped[float] = mapped_column(nullable=False)
+    epoch: Mapped[int] = mapped_column(nullable=False, default=10)
+    state: Mapped[str] = mapped_column(String(32), nullable=False, default="COMPLETED")
+    training_run_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("training_runs.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
 
 

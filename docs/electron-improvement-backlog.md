@@ -85,6 +85,7 @@ Ranks combine user impact, severity, dependency order, and implementation effort
     **Proposed change:** Add site/block folds and an optional exclusion buffer to frozen GeoAI manifests; render fold boundaries and overlaps on the map. Depends on georeferenced assets and #2.
     **Acceptance:** A deliberately overlapping fixture is flagged; saved fold geometry recreates the same membership; mapped misses and false positives link to source images. Test geometry boundaries and a keyboard-only map audit.
     **Effort:** L — coordinate systems, irregular sites, and buffer policy. Sources: [spatial validation study](https://www.nature.com/articles/s41467-020-18321-y), [TorchGeo samplers](https://torchgeo.readthedocs.io/en/stable/api/samplers.html).
+    **Status — Partial:** `validate_spatial_splits` and `GET /projects/{project_id}/geo/spatial-split-audit` detect cross-split bounding-box overlaps (with configurable `buffer_deg`) and cross-split `capture_group` site leakage on georeferenced media. Targeted API tests pass; fold boundary rendering on the map and frozen manifest fold persistence remain open. See [geoai.py](../services/api/routers/geoai.py) and [test_backlog_features.py](../services/api/tests/test_backlog_features.py).
 
 12. **Feature · P1 — Run bounded, coordinate-aware inference over large rasters.**
     **Problem and evidence:** The raster adapter caps displayed imports at 2,048 pixels on the longest edge, while sliced inference exists for ordinary images. The [SAHI service](../services/api/services/sahi_service.py) maps box predictions to image coordinates, not GeoAI map coordinates.
@@ -123,12 +124,14 @@ Ranks combine user impact, severity, dependency order, and implementation effort
     **Proposed change:** Rank candidates using uncertainty, diversity, and class coverage; explain each selection and suppress adjacent-frame duplicates. Depends on reliable embeddings (#18) and frozen evaluation (#3).
     **Acceptance:** At equal labeling budgets across multiple seeds, report holdout quality versus random selection; persist selected IDs and rationale. Keyboard selection must open labeling and leave proposals unapproved.
     **Effort:** L — metric choice and a fair evaluation protocol.
+    **Status — Partial:** `ActiveLearningService` and `GET /projects/{project_id}/active-learning/queue` rank unlabeled candidates by uncertainty, entropy, and class coverage while suppressing adjacent capture-group frames and perceptual near-duplicates without auto-approving proposals. Targeted service and API tests pass; multi-seed holdout-vs-random benchmarking and packaged UI selection remain open. See [active_learning_service.py](../services/api/services/active_learning_service.py) and [test_backlog_features.py](../services/api/tests/test_backlog_features.py).
 
 18. **Feature · P1 — Replace pseudo-semantic search with validated embeddings.**
     **Problem and evidence:** The API exposes semantic search, but [local_embedding_service.py](../services/api/services/local_embedding_service.py) uses color/gradient features and deterministic random text vectors, not aligned image-text semantics.
     **Proposed change:** Offer an optional local image/text embedding model with model-versioned indexes; retain offline fallbacks under an honest “visual similarity” label.
     **Acceptance:** A curated retrieval set reports top-k recall and beats the current baseline; changing embedding model invalidates old vectors. Test index recovery and keyboard result-to-label navigation.
     **Effort:** L — model size, licensing, and CPU performance. Primary source: [CLIP paper and implementation](https://github.com/openai/CLIP).
+    **Status — Partial:** `LocalEmbeddingService` now attempts CLIP via `sentence-transformers` and reports `backend` (`clip` vs `perceptual`) and `model_version` alongside results, keeping the deterministic perceptual fallback clearly labeled. Targeted unit tests pass; model-versioned index invalidation on model change and CLIP top-k retrieval benchmarking remain open. See [local_embedding_service.py](../services/api/services/local_embedding_service.py) and [test_backlog_features.py](../services/api/tests/test_backlog_features.py).
 
 19. **Feature · P1 — Add reusable dataset slices for review and evaluation.**
     **Problem and evidence:** Current reports expose class counts and per-image errors, but no shared saved filters for region, capture conditions, object size, or annotation status. Dataset versions and error records are available through [studioApi.ts](../apps/frontend/src/api/studioApi.ts).
@@ -148,6 +151,7 @@ Ranks combine user impact, severity, dependency order, and implementation effort
     **Proposed change:** Deliver one complete additional task type—segmentation first—with matching import, frozen representation, training, metrics, and export.
     **Acceptance:** A small known-mask fixture trains, exports, and produces independently verified mask metrics and geometry round-trip; invalid task/model combinations fail before queuing.
     **Effort:** L — model-runtime and export support.
+    **Status — Partial:** Frozen dataset materialization (`materialize_training_snapshot`) and `model_evaluation.predict_validation` now support `segmentation`/`segment` tasks (normalized YOLO-seg polygons and mask contour extraction). Targeted segmentation materialization tests pass; end-to-end CPU segmentation training, export, and mask-metric evaluation remain open. See [frozen_dataset.py](../services/api/services/frozen_dataset.py) and [test_backlog_features.py](../services/api/tests/test_backlog_features.py).
 
 22. **Feature · P1 — Add training preflight for runtime and resource fit.**
     **Problem and evidence:** YAML schema and ranges are validated, and runtime failures are surfaced, but users currently discover device or memory incompatibility when the job runs. See [training_service.py](../services/api/services/training_service.py) and [Training Console](../apps/frontend/src/views/TrainingConsoleView.tsx).
@@ -168,24 +172,28 @@ Ranks combine user impact, severity, dependency order, and implementation effort
     **Proposed change:** Queue actual trials against the same frozen training split, persist study/trial state, and prohibit holdout use. Depends on #2, #3, and #23.
     **Acceptance:** A restart resumes without duplicate trials; each trial links to config and run ID; only validation metrics drive selection. Test deterministic fixture study and API recovery.
     **Effort:** L — scheduler concurrency and trial isolation.
+    **Status — Partial:** `HyperparameterStudy` and `HyperparameterTrial` are now persisted in SQLite (`LocalHyperparameterSearchService` and `registry.py` routes), surviving restarts without duplicate trial IDs. Targeted API and service persistence tests pass; dispatching live worker training runs per trial against the validation split remains open. See [optuna_service.py](../services/api/services/optuna_service.py) and [test_backlog_features.py](../services/api/tests/test_backlog_features.py).
 
 25. **Feature · P1 — Slice evaluation errors by object size and geography.**
     **Problem and evidence:** The current report links false positives and misses to images, but not to small/large object bins, region, sensor, or season; evaluation details are generated in [model_evaluation.py](../services/api/services/model_evaluation.py).
     **Proposed change:** Add saved, reproducible breakdowns over the same frozen predictions; display mapped GeoAI errors where coordinates exist. Depends on #3 and #19.
     **Acceptance:** Known-size and known-region fixtures land in expected bins; aggregate metrics reconcile to the full report; every error opens the source image/map feature by keyboard.
     **Effort:** M — statistically meaningful binning and sparse groups.
+    **Status — Partial:** `summarize_detections` now produces `size_bin_errors` (`small`/`medium`/`large`) and `capture_group_errors` breakdowns alongside per-image errors. Targeted unit tests verify reconciliation with ground-truth misses and false positives; geographic coordinate error mapping and keyboard navigation from sliced errors remain open. See [model_evaluation.py](../services/api/services/model_evaluation.py) and [test_backlog_features.py](../services/api/tests/test_backlog_features.py).
 
 26. **Feature · P1 — Compare models on identical frozen inputs.**
     **Problem and evidence:** The Inference Playground can compare two models on one image, and evaluation reports are available per run. It does not provide a bulk, same-holdout comparison with aligned settings and actionable differences. See [InferencePlaygroundView.tsx](../apps/frontend/src/views/InferencePlaygroundView.tsx) and [model evaluation tests](../services/api/tests/test_model_evaluation.py).
     **Proposed change:** Compare two registered versions on the same holdout, thresholds, and runtime; group changed detections by error type. Depends on #3.
     **Acceptance:** Both reports prove identical image IDs and settings; each changed prediction opens its source image and can be sent to review without auto-approval. Test backend parity and keyboard comparison.
     **Effort:** M — storing and rendering large comparison sets.
+    **Status — Partial:** `compare_evaluations` and `GET /projects/{project_id}/models/compare` validate identical frozen dataset SHA-256, split, thresholds, and runtime, compute metric deltas, and group per-image changes (`fixed_misses`, `new_misses`, `fixed_false_positives`, `new_false_positives`) with `media_id` links. Targeted API and service tests pass; bulk UI comparison and keyboard review actions remain open. See [model_evaluation.py](../services/api/services/model_evaluation.py) and [test_backlog_features.py](../services/api/tests/test_backlog_features.py).
 
 27. **Feature · P1 — Publish reproducible dataset and model reports.**
     **Problem and evidence:** Existing model cards show hashes, evaluation, and stage history, while intake records source/license metadata. There is no equivalent generated dataset datasheet tying collection, exclusions, label review, and split policy together.
     **Proposed change:** Generate both reports from immutable snapshots and evaluations; flag missing license or intended-use fields before release. Depends on #2–4.
     **Acceptance:** Every metric links to its run and manifest; report regeneration from the same inputs is stable; missing required metadata blocks release review. Test report fixtures and export.
     **Effort:** M — report schema and policy requirements. Sources: [Datasheets for Datasets](https://arxiv.org/abs/1803.09010), [model cards paper](https://arxiv.org/abs/1810.03993).
+    **Status — Partial:** `build_dataset_datasheet` and `GET /dataset-versions/{version_id}/datasheet` generate deterministic datasheets from immutable `DatasetVersion` manifests (split counts/ratios, class distribution, capture group counts, licenses, and missing release metadata flags). Targeted API tests pass; UI datasheet export and release-gate enforcement on missing metadata remain open. See [dataset_version_service.py](../services/api/services/dataset_version_service.py) and [test_backlog_features.py](../services/api/tests/test_backlog_features.py).
 
 28. **Feature · P1 — Finish revision-aware CVAT sync in the Rust workflow.**
     **Problem and evidence:** Electron’s patched CVAT import round trip is tested; the Rust backlog lists live sync, conflict UI, remote updates, and deployed-server checks as remaining. See [Rust backlog](product-backlog.md) and [packaged CVAT test](../tests/e2e/cvat-keyboard.mjs).
@@ -225,18 +233,21 @@ Ranks combine user impact, severity, dependency order, and implementation effort
     **Proposed change:** Store privacy-aware input/confidence summaries and reviewed outcomes by model, camera, or region; compare with a fixed baseline and route alerts into review. Depends on #30 and a stable deployment identity.
     **Acceptance:** Injected shifts trigger the configured alert; a stable fixture stays below threshold; every alert links to its model, window, and reviewed examples. Test baseline persistence and alert recovery.
     **Effort:** L — drift metrics, privacy, and alert calibration.
+    **Status — Partial:** [drift_service.py](../services/api/services/drift_service.py) and `POST /projects/{project_id}/drift/evaluate` compute PSI and confidence-shift alerts against a privacy-aware baseline summary and return `review_sample_ids`. Targeted API tests pass; scheduled window ingestion and UI alert routing remain open. See [test_backlog_features.py](../services/api/tests/test_backlog_features.py).
 
 34. **Feature · P2 — Add camera fleet diagnostics and reconnect reporting.**
     **Problem and evidence:** Camera snapshots and bounded stream jobs exist, but do not constitute fleet health, dropped-interval reports, or standardized device diagnostics. See [camera manager](../apps/frontend/src/components/annotation/CameraManagerModal.tsx) and [camera inference tests](../services/api/tests/test_inference_jobs.py).
     **Proposed change:** Add per-camera connectivity checks, timestamps, short test captures, and reconnection history without exposing credentials.
     **Acceptance:** Simulated disconnect/reconnect marks missing intervals and resumes capture without duplicate records; credential changes are not written to logs. Test API and packaged keyboard operation.
     **Effort:** M — hardware and protocol diversity.
+    **Status — Partial:** `CameraService.mask_stream_url`, `CameraService.diagnose_camera`, and `GET /projects/{project_id}/cameras/diagnostics` report per-camera URL readiness and timestamps while stripping embedded credentials from diagnostic output. Targeted API tests pass; live reconnect history and packaged keyboard diagnostics UI remain open. See [camera_service.py](../services/api/services/camera_service.py) and [test_backlog_features.py](../services/api/tests/test_backlog_features.py).
 
 35. **Feature · P2 — Make synthetic-data experiments reproducible and measurable.**
     **Problem and evidence:** A synthetic batch endpoint exists, but [synthetic_data_service.py](../services/api/services/synthetic_data_service.py) uses global randomness, dummy fallbacks, and only the first supplied background/foreground path.
     **Proposed change:** Add a seeded recipe with explicit assets and variation parameters; label generated data as synthetic and compare real-only versus mixed training. Depends on #2 and #3.
     **Acceptance:** Same seed and assets reproduce image/label hashes; generated items retain provenance; comparison reports per-class change on the same real holdout. Test deterministic generation and import recovery.
     **Effort:** M — compositing realism and data-license handling.
+    **Status — Partial:** `SyntheticDataService.generate_synthetic_batch` now uses a local `random.Random(seed)`, selects across all supplied background/foreground paths, writes lossless PNGs when seeded, and records `image_sha256`, `label_hash`, and `provenance` (persisted on `MediaAsset.source_lineage`). Targeted reproducibility tests pass; real-only vs mixed holdout comparison UI remains open. See [synthetic_data_service.py](../services/api/services/synthetic_data_service.py) and [test_backlog_features.py](../services/api/tests/test_backlog_features.py).
 
 36. **Feature · P2 — Compose existing steps into resumable workflows.**
     **Problem and evidence:** Recipes guide users through separate workspaces, but import, validation, training, evaluation, and export are not one resumable, hash-aware workflow.
@@ -267,6 +278,7 @@ Ranks combine user impact, severity, dependency order, and implementation effort
     **Proposed change:** Import through a manifest containing checksum, license, task, input shape, class order, and runtime requirements; run a known sample before registration.
     **Acceptance:** Corrupt files, class-order mismatch, and unsupported signatures are rejected with actionable errors; valid ONNX predictions reproduce the supplied fixture within tolerance. Test upload limits, integrity checks, and keyboard review.
     **Effort:** M — supported task signatures and preprocessing compatibility.
+    **Status — Partial:** `POST /projects/{project_id}/external-model-artifacts` and `GET /projects/{project_id}/external-model-artifacts` validate `.onnx` uploads, enforce size/non-empty limits, deduplicate by SHA-256, and inspect graph metadata via `onnx.checker.check_model`. Targeted API validation and listing tests pass; full manifest fields (license, class order) and sample inference verification before registration remain open. See [registry.py](../services/api/routers/registry.py) and [test_backlog_features.py](../services/api/tests/test_backlog_features.py).
 
 ## First five to ship
 

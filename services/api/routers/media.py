@@ -825,6 +825,27 @@ async def list_cameras(project_id: str, db: AsyncSession = Depends(get_db)):
     ]
 
 
+@router.get("/projects/{project_id}/cameras/diagnostics")
+async def get_camera_fleet_diagnostics(project_id: str, db: AsyncSession = Depends(get_db)):
+    """Return credential-safe diagnostics for all configured cameras in a project."""
+    from services.api.models import CameraRecord
+    from services.api.services.camera_service import CameraService
+
+    if await db.get(Project, project_id) is None:
+        raise HTTPException(404, "Project not found")
+    cameras = (await db.execute(select(CameraRecord).where(CameraRecord.project_id == project_id))).scalars().all()
+    items = [
+        CameraService.diagnose_camera(c.id, c.name, c.rtsp_url, c.last_snapshot_at)
+        for c in cameras
+    ]
+    return {
+        "project_id": project_id,
+        "total_cameras": len(items),
+        "ready_count": sum(1 for item in items if item["status"] == "ready"),
+        "cameras": items,
+    }
+
+
 @router.post("/cameras/{camera_id}/snapshot", response_model=CameraSnapshotResponse)
 async def grab_camera_snapshot(
     camera_id: str,
@@ -915,10 +936,11 @@ async def generate_synthetic_batch(
             filename=s["filename"],
             file_path=s["file_path"],
             thumbnail_path=None,
-            mime_type="image/jpeg",
+            mime_type="image/png" if s["filename"].endswith(".png") else "image/jpeg",
             width=s["width"],
             height=s["height"],
             annotation_status="unannotated",
+            source_lineage=s.get("provenance"),
         )
         db.add(asset)
 

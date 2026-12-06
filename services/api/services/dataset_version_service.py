@@ -275,3 +275,61 @@ async def diff_dataset_versions(v1_id: str, v2_id: str, db: AsyncSession) -> dic
         **diff
     }
 
+
+def build_dataset_datasheet(version: DatasetVersion, project: Project | None = None) -> dict:
+    """Generate a deterministic datasheet report from an immutable DatasetVersion snapshot."""
+    manifest = version.manifest or {}
+    images = manifest.get("images", [])
+    annotations = manifest.get("annotations", [])
+    categories = {c.get("id"): c.get("name", "unknown") for c in manifest.get("categories", [])}
+
+    split_counts: dict[str, int] = {"train": 0, "val": 0, "holdout": 0}
+    capture_groups: set[str] = set()
+    licenses: set[str] = set()
+    for img in images:
+        split = img.get("split", "train")
+        split_counts[split] = split_counts.get(split, 0) + 1
+        if img.get("capture_group"):
+            capture_groups.add(str(img["capture_group"]))
+        lineage = img.get("source_lineage") or {}
+        if isinstance(lineage, dict) and lineage.get("license"):
+            licenses.add(str(lineage["license"]))
+
+    if manifest.get("license"):
+        licenses.add(str(manifest["license"]))
+
+    class_distribution: dict[str, int] = {name: 0 for name in categories.values()}
+    for ann in annotations:
+        cname = categories.get(ann.get("category_id"), "unknown")
+        class_distribution[cname] = class_distribution.get(cname, 0) + 1
+
+    intended_use = manifest.get("intended_use") or (project.description if project and project.description else None)
+    missing_release_metadata: list[str] = []
+    if not licenses:
+        missing_release_metadata.append("license")
+    if not intended_use:
+        missing_release_metadata.append("intended_use")
+
+    return {
+        "version_id": version.id,
+        "version": version.version,
+        "sha256": version.sha256,
+        "format": manifest.get("format"),
+        "project_id": version.project_id,
+        "project_name": project.name if project else None,
+        "task_type": project.task_type if project else None,
+        "total_images": len(images),
+        "total_annotations": len(annotations),
+        "split_counts": split_counts,
+        "split_ratios": {
+            "train_ratio": manifest.get("train_ratio"),
+            "holdout_ratio": manifest.get("holdout_ratio", 0.0),
+        },
+        "capture_group_count": len(capture_groups),
+        "class_distribution": dict(sorted(class_distribution.items())),
+        "licenses": sorted(licenses),
+        "intended_use": intended_use,
+        "missing_release_metadata": missing_release_metadata,
+        "release_ready": len(missing_release_metadata) == 0,
+    }
+

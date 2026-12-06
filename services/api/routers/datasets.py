@@ -12,6 +12,7 @@ from services.api.schemas import (
     DatasetVersionResponse,
 )
 from services.api.services.dataset_version_service import (
+    build_dataset_datasheet,
     create_dataset_version,
     restore_dataset_version,
     diff_dataset_versions,
@@ -161,4 +162,31 @@ async def get_dataset_version_diff(v1_id: str, v2_id: str, db: AsyncSession = De
         return diff
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.get("/dataset-versions/{version_id}/datasheet")
+async def get_dataset_datasheet(version_id: str, db: AsyncSession = Depends(get_db)):
+    """Generate a reproducible datasheet report for a frozen dataset version."""
+    try:
+        version = await restore_dataset_version(version_id, db)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    project = await db.get(Project, version.project_id)
+    return build_dataset_datasheet(version, project)
+
+
+@router.get("/projects/{project_id}/active-learning/queue")
+async def get_active_learning_queue(
+    project_id: str,
+    limit: int = 50,
+    db: AsyncSession = Depends(get_db),
+):
+    """Rank unlabeled images for active-learning review without auto-approving proposals."""
+    from services.api.services.active_learning_service import ActiveLearningService
+
+    if await db.get(Project, project_id) is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    bounded_limit = max(1, min(limit, 200))
+    candidates = await ActiveLearningService().rank_candidates(db, project_id, limit=bounded_limit)
+    return {"project_id": project_id, "count": len(candidates), "candidates": candidates}
 

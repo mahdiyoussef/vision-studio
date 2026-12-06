@@ -1,6 +1,8 @@
 from typing import List, Dict, Any, Optional
 import numpy as np
 
+from services.api.services.annotation_linter import compute_box_iou
+
 
 class IAAService:
     """
@@ -41,28 +43,6 @@ class IAAService:
         kappa = (po - pe) / (1.0 - pe)
         return round(float(kappa), 4)
 
-    @staticmethod
-    def compute_box_iou(b1: Dict[str, float], b2: Dict[str, float]) -> float:
-        x1_1, y1_1 = b1["x"], b1["y"]
-        x2_1, y2_1 = b1["x"] + b1["w"], b1["y"] + b1["h"]
-
-        x1_2, y1_2 = b2["x"], b2["y"]
-        x2_2, y2_2 = b2["x"] + b2["w"], b2["y"] + b2["h"]
-
-        inter_x1 = max(x1_1, x1_2)
-        inter_y1 = max(y1_1, y1_2)
-        inter_x2 = min(x2_1, x2_2)
-        inter_y2 = min(y2_1, y2_2)
-
-        if inter_x2 <= inter_x1 or inter_y2 <= inter_y1:
-            return 0.0
-
-        inter_area = (inter_x2 - inter_x1) * (inter_y2 - inter_y1)
-        area1 = b1["w"] * b1["h"]
-        area2 = b2["w"] * b2["h"]
-        union_area = area1 + area2 - inter_area
-        return inter_area / union_area if union_area > 0 else 0.0
-
     def compute_pairwise_detection_agreement(
         self,
         set_a: List[Dict[str, Any]],
@@ -85,7 +65,7 @@ class IAAService:
             for j in list(unmatched_b):
                 box_b = set_b[j]
                 # Compare same class or general overlap
-                iou = self.compute_box_iou(box_a.get("bbox", {}), box_b.get("bbox", {}))
+                iou = compute_box_iou(box_a.get("bbox", {}), box_b.get("bbox", {}))
                 if iou > best_iou:
                     best_iou = iou
                     best_j = j

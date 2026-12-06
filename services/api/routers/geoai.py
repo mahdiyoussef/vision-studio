@@ -295,3 +295,93 @@ async def import_stac_raster(project_id: str, selection: StacSelection, preview:
         return _raster_preview(raster)
     key = json.dumps([project_id, selection.collection, selection.item_id, selection.asset, raster.bounds, raster.metadata["sha256"]])
     return await _publish_raster(project_id, selection.item_id[:160], key, raster, db)
+
+
+def validate_spatial_splits(items: list[dict], buffer_deg: float = 0.0) -> dict:
+    """Detect spatial overlap (with optional buffer in degrees) across different dataset splits."""
+    overlapping_pairs = []
+    site_folds: dict[str, set[str]] = {}
+    for item in items:
+        site = item.get("capture_group") or item.get("site") or "unassigned"
+        site_folds.setdefault(site, set()).add(item["split"])
+
+    for i in range(len(items)):
+        a = items[i]
+        for j in range(i + 1, len(items)):
+            b = items[j]
+            if a["split"] == b["split"]:
+                continue
+            # Check bounding box overlap with buffer_deg expansion
+            if (
+                a["east"] + buffer_deg > b["west"]
+                and b["east"] + buffer_deg > a["west"]
+                and a["north"] + buffer_deg > b["south"]
+                and b["north"] + buffer_deg > a["south"]
+            ):
+                overlapping_pairs.append({
+                    "media_a": a["media_id"],
+                    "split_a": a["split"],
+                    "media_b": b["media_id"],
+                    "split_b": b["split"],
+                    "buffer_deg": buffer_deg,
+                })
+
+    cross_split_sites = sorted(site for site, splits in site_folds.items() if site != "unassigned" and len(splits) > 1)
+    return {
+        "checked_items": len(items),
+        "buffer_deg": buffer_deg,
+        "has_spatial_leakage": bool(overlapping_pairs or cross_split_sites),
+        "overlapping_pairs": overlapping_pairs,
+        "cross_split_sites": cross_split_sites,
+    }
+
+
+@router.get("/spatial-split-audit")
+async def audit_spatial_splits(
+    project_id: str,
+    buffer_deg: float = 0.0,
+    db: AsyncSession = Depends(get_db),
+):
+    """Audit georeferenced media splits for spatial overlap or cross-split site leakage."""
+    from services.api.models import DatasetVersion
+
+    await _require_project(db, project_id)
+    if buffer_deg < 0 or buffer_deg > 10:
+        raise HTTPException(422, "buffer_deg must be between 0 and 10 degrees.")
+
+    latest_version = (
+        await db.execute(
+            select(DatasetVersion)
+            .where(DatasetVersion.project_id == project_id)
+            .order_by(DatasetVersion.version.desc())
+            .limit(1)
+        )
+    ).scalars().first()
+    split_by_media: dict[str, str] = {}
+    if latest_version and isinstance(latest_version.manifest, dict):
+        for img in latest_version.manifest.get("images", []):
+            mid = img.get("media_id")
+            if mid and img.get("split"):
+                split_by_media[str(mid)] = str(img["split"])
+
+    rows = (
+        await db.execute(
+            select(MediaAsset, MediaGeoReference)
+            .join(MediaGeoReference, MediaGeoReference.media_id == MediaAsset.id)
+            .where(MediaAsset.project_id == project_id)
+            .order_by(MediaAsset.id)
+        )
+    ).all()
+    items = [
+        {
+            "media_id": asset.id,
+            "split": split_by_media.get(asset.id, "train"),
+            "capture_group": asset.capture_group,
+            "south": geo.south,
+            "west": geo.west,
+            "north": geo.north,
+            "east": geo.east,
+        }
+        for asset, geo in rows
+    ]
+    return validate_spatial_splits(items, buffer_deg=buffer_deg)

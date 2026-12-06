@@ -10,6 +10,8 @@ from statistics import mean
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
+import numpy as np
+
 from sqlalchemy import select
 
 from services.api.models import BenchmarkResult, ModelEvaluation
@@ -30,6 +32,7 @@ class Detection:
     category: int
     bbox: dict[str, float]
     confidence: float = 1.0
+    polygons: list | None = None
 
 
 def box(x: float, y: float, width: float, height: float) -> dict[str, float]:
@@ -73,6 +76,19 @@ def precision_recall(ranked, labels, positive_count, threshold):
     return mean(point["precision"] for point in samples), samples
 
 
+def _object_size_bin(area_px: float) -> str:
+    """Classify an object by pixel area into small/medium/large bins."""
+    if area_px < 32 ** 2:
+        return "small"
+    if area_px < 96 ** 2:
+        return "medium"
+    return "large"
+
+
+def _bbox_area(bbox: dict[str, float]) -> float:
+    return float(bbox.get("w", 0)) * float(bbox.get("h", 0))
+
+
 def summarize_detections(classes, images, labels, predictions, evaluation_split="val"):
     labels_by_class = defaultdict(lambda: defaultdict(list))
     ranked_by_class = defaultdict(list)
@@ -97,12 +113,25 @@ def summarize_detections(classes, images, labels, predictions, evaluation_split=
     background = len(classes)
     matrix = [[0] * (background + 1) for _ in range(background + 1)]
     errors = []
+    # Per-bin error tracking: object size and capture group (geography)
+    size_bin_errors: dict[str, dict] = {
+        "small": {"false_positives": Counter(), "misses": Counter(), "images": 0},
+        "medium": {"false_positives": Counter(), "misses": Counter(), "images": 0},
+        "large": {"false_positives": Counter(), "misses": Counter(), "images": 0},
+    }
+    group_errors: dict[str, dict] = {}
+
     for image in images:
         image_id = image["id"]
         image_labels = labels.get(image_id, [])
         remaining = set(range(len(image_labels)))
         false_positives, misses = Counter(), Counter()
-        for prediction in sorted(predictions[image_id], key=lambda item: -item.confidence):
+        cg = image.get("capture_group") or "ungrouped"
+        if cg not in group_errors:
+            group_errors[cg] = {"false_positives": Counter(), "misses": Counter(), "images": 0}
+        group_errors[cg]["images"] += 1
+
+        for prediction in sorted(predictions.get(image_id, []), key=lambda item: -item.confidence):
             if prediction.confidence < REVIEW_CONFIDENCE:
                 continue
             matched = match_box(prediction, image_labels, remaining, REVIEW_IOU)
@@ -111,21 +140,50 @@ def summarize_detections(classes, images, labels, predictions, evaluation_split=
             if matched is not None:
                 remaining.remove(matched)
             if actual != prediction.category:
-                false_positives[classes[prediction.category]] += 1
+                cls_name = classes[prediction.category]
+                false_positives[cls_name] += 1
+                size_bin = _object_size_bin(_bbox_area(prediction.bbox))
+                size_bin_errors[size_bin]["false_positives"][cls_name] += 1
+                group_errors[cg]["false_positives"][cls_name] += 1
                 if matched is not None:
                     misses[classes[actual]] += 1
+                    size_bin_errors[size_bin]["misses"][classes[actual]] += 1
+                    group_errors[cg]["misses"][classes[actual]] += 1
         for index in remaining:
             actual = image_labels[index].category
             matrix[actual][background] += 1
             misses[classes[actual]] += 1
+            # Use label bbox area for size bin
+            label = image_labels[index]
+            size_bin = _object_size_bin(_bbox_area(label.bbox))
+            size_bin_errors[size_bin]["misses"][classes[actual]] += 1
+            group_errors[cg]["misses"][classes[actual]] += 1
         if false_positives or misses:
             errors.append({
                 "image_id": image_id,
                 "media_id": image.get("media_id"),
                 "filename": image["file_name"],
+                "capture_group": cg,
                 "false_positives": dict(false_positives),
                 "misses": dict(misses),
             })
+
+    # Convert Counter objects to plain dicts for JSON serialization
+    size_bin_report = {}
+    for bin_name, bin_data in size_bin_errors.items():
+        size_bin_report[bin_name] = {
+            "false_positives": dict(bin_data["false_positives"]),
+            "misses": dict(bin_data["misses"]),
+            "images": bin_data["images"],
+        }
+    group_report = {}
+    for gname, gdata in group_errors.items():
+        group_report[gname] = {
+            "false_positives": dict(gdata["false_positives"]),
+            "misses": dict(gdata["misses"]),
+            "images": gdata["images"],
+        }
+
     return {
         "map50": mean(ap50), "map50_95": mean(ap_all),
         "confusion": {
@@ -135,10 +193,12 @@ def summarize_detections(classes, images, labels, predictions, evaluation_split=
         "curves": curves, "errors": errors, "validation_images": len(images),
         "evaluation_images": len(images), "evaluation_split": evaluation_split,
         "confidence_threshold": REVIEW_CONFIDENCE, "iou_threshold": REVIEW_IOU,
+        "size_bin_errors": size_bin_report,
+        "capture_group_errors": group_report,
     }
 
 
-def predict_validation(artifact: Path, root: Path, images: list, classes: list, split="val"):
+def predict_validation(artifact: Path, root: Path, images: list, classes: list, split="val", task_type: str = "detect"):
     try:
         import onnxruntime
         from ultralytics import YOLO
@@ -152,29 +212,71 @@ def predict_validation(artifact: Path, root: Path, images: list, classes: list, 
         return model.predict(str(source), device="cpu", imgsz=640, conf=0.001, verbose=False)[0]
 
     try:
-        model = YOLO(str(artifact), task="detect")
+        model = YOLO(str(artifact), task=task_type)
         predict(images[0])  # Exclude runtime initialization and warm-up.
         predictions, latency = {}, []
         for image in images:
             start = perf_counter()
             result = predict(image)
             latency.append((perf_counter() - start) * 1000)
-            if list(dict(sorted(result.names.items())).values()) != classes or result.boxes is None:
-                raise ValueError("The exported detector classes do not match the frozen dataset.")
-            detections = []
-            for x1, y1, x2, y2, confidence, category in result.boxes.data.tolist():
-                if not all(map(isfinite, (x1, y1, x2, y2, confidence, category))):
-                    raise ValueError("The detector returned non-finite predictions.")
-                if int(category) != category or not 0 <= category < len(classes) or not 0 <= confidence <= 1:
-                    raise ValueError("The detector returned an invalid category or confidence.")
-                detections.append(Detection(int(category), box(x1, y1, x2 - x1, y2 - y1), confidence))
-            predictions[image["id"]] = detections
+            if list(dict(sorted(result.names.items())).values()) != classes:
+                raise ValueError("The exported model classes do not match the frozen dataset.")
+            if task_type == "segment":
+                # For segmentation, collect mask polygons and bounding boxes.
+                detections = []
+                if result.masks is not None and result.boxes is not None:
+                    for det_box, mask in zip(result.boxes, result.masks):
+                        x1, y1, x2, y2, confidence, category = det_box.data.tolist()[0]
+                        if not all(map(isfinite, (x1, y1, x2, y2, confidence, category))):
+                            raise ValueError("The model returned non-finite predictions.")
+                        if int(category) != category or not 0 <= category < len(classes) or not 0 <= confidence <= 1:
+                            raise ValueError("The model returned an invalid category or confidence.")
+                        # Extract polygon points from mask
+                        mask_data = mask.data[0].cpu().numpy() if hasattr(mask.data[0], 'cpu') else mask.data[0]
+                        import cv2
+                        contours, _ = cv2.findContours(
+                            (mask_data > 0.5).astype(np.uint8),
+                            cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE,
+                        )
+                        polygons = []
+                        for contour in contours:
+                            if cv2.contourArea(contour) >= 10:
+                                pts = contour.reshape(-1, 2).tolist()
+                                polygons.append([[float(p[0]), float(p[1])] for p in pts])
+                        detections.append({
+                            "category": int(category),
+                            "bbox": box(x1, y1, x2 - x1, y2 - y1),
+                            "confidence": confidence,
+                            "polygons": polygons,
+                        })
+                else:
+                    # Fallback to boxes only if no mask output
+                    if result.boxes is None:
+                        raise ValueError("The model returned no detection boxes.")
+                    for x1, y1, x2, y2, confidence, category in result.boxes.data.tolist():
+                        if not all(map(isfinite, (x1, y1, x2, y2, confidence, category))):
+                            raise ValueError("The model returned non-finite predictions.")
+                        if int(category) != category or not 0 <= category < len(classes) or not 0 <= confidence <= 1:
+                            raise ValueError("The model returned an invalid category or confidence.")
+                        detections.append(Detection(int(category), box(x1, y1, x2 - x1, y2 - y1), confidence))
+                predictions[image["id"]] = detections
+            else:
+                if result.boxes is None:
+                    raise ValueError("The exported detector returned no boxes.")
+                detections = []
+                for x1, y1, x2, y2, confidence, category in result.boxes.data.tolist():
+                    if not all(map(isfinite, (x1, y1, x2, y2, confidence, category))):
+                        raise ValueError("The detector returned non-finite predictions.")
+                    if int(category) != category or not 0 <= category < len(classes) or not 0 <= confidence <= 1:
+                        raise ValueError("The detector returned an invalid category or confidence.")
+                    detections.append(Detection(int(category), box(x1, y1, x2 - x1, y2 - y1), confidence))
+                predictions[image["id"]] = detections
     except Exception as error:
-        raise MLUnavailable("CPU ONNX evaluation failed. Check the exported detector and validation data.") from error
+        raise MLUnavailable("CPU ONNX evaluation failed. Check the exported model and validation data.") from error
     return predictions, mean(latency), f"ONNX Runtime {onnxruntime.__version__} (CPU)"
 
 
-def evaluate_checkpoint(checkpoint, manifest, manifest_sha, benchmark_id, evaluation_split="val"):
+def evaluate_checkpoint(checkpoint, manifest, manifest_sha, benchmark_id, evaluation_split="val", task_type: str = "detect"):
     validate_training_snapshot(manifest, manifest_sha)
     if evaluation_split not in {"val", "holdout"}:
         raise ValueError("Evaluation supports the validation or reserved holdout split.")
@@ -187,9 +289,10 @@ def evaluate_checkpoint(checkpoint, manifest, manifest_sha, benchmark_id, evalua
     labels = defaultdict(list)
     for annotation in manifest["annotations"]:
         if annotation["image_id"] in validation_ids:
-            labels[annotation["image_id"]].append(
-                Detection(category_ids[annotation["category_id"]], box(*annotation["bbox"])),
-            )
+            det = Detection(category_ids[annotation["category_id"]], box(*annotation["bbox"]))
+            if task_type == "segment":
+                det.polygons = annotation.get("segmentation", [])
+            labels[annotation["image_id"]].append(det)
     if not labels:
         raise ValueError(f"The frozen {evaluation_split} split needs at least one labeled object.")
 
@@ -205,12 +308,12 @@ def evaluate_checkpoint(checkpoint, manifest, manifest_sha, benchmark_id, evalua
             record = export_model(checkpoint, f"benchmark-{benchmark_id}", "onnx")
             artifact = Path(record["path"])
             artifact_sha = checksum(artifact)
-            if evaluation_split == "val":
-                predictions, latency, runtime = predict_validation(artifact, root, images, classes)
-            else:
-                predictions, latency, runtime = predict_validation(
-                    artifact, root, images, classes, split=evaluation_split,
-                )
+            predict_kwargs = {"task_type": task_type} if task_type != "detect" else {}
+            if evaluation_split != "val":
+                predict_kwargs["split"] = evaluation_split
+            predictions, latency, runtime = predict_validation(
+                artifact, root, images, classes, **predict_kwargs,
+            )
             if checkpoint_sha != checksum(checkpoint) or artifact_sha != checksum(artifact):
                 raise ValueError("The checkpoint or export changed during evaluation. Run the benchmark again.")
             report = summarize_detections(classes, images, labels, predictions, evaluation_split)
@@ -258,3 +361,85 @@ def artifacts_match(checkpoint, evaluation):
         )
     except OSError:
         return False
+
+
+def _index_image_errors(errors: list[dict]) -> dict[tuple[str, str], dict]:
+    indexed: dict[tuple[str, str], dict] = {}
+    for entry in errors:
+        key = (str(entry.get("image_id", "")), entry.get("filename", ""))
+        indexed[key] = entry
+    return indexed
+
+
+def compare_evaluations(baseline: ModelEvaluation, candidate: ModelEvaluation) -> dict:
+    """Compare two measured ModelEvaluation records on identical frozen inputs."""
+    base_report = baseline.report or {}
+    cand_report = candidate.report or {}
+
+    if baseline.dataset_sha256 != candidate.dataset_sha256:
+        raise ValueError("Cannot compare models evaluated on different frozen datasets.")
+    if base_report.get("evaluation_split", "val") != cand_report.get("evaluation_split", "val"):
+        raise ValueError("Cannot compare evaluations from different dataset splits.")
+    if (
+        base_report.get("confidence_threshold") != cand_report.get("confidence_threshold")
+        or base_report.get("iou_threshold") != cand_report.get("iou_threshold")
+    ):
+        raise ValueError("Cannot compare evaluations with different confidence or IoU thresholds.")
+    if base_report.get("runtime") != cand_report.get("runtime"):
+        raise ValueError("Cannot compare evaluations run on different runtimes.")
+
+    base_errors = _index_image_errors(base_report.get("errors", []))
+    cand_errors = _index_image_errors(cand_report.get("errors", []))
+
+    fixed_misses, new_misses = [], []
+    fixed_false_positives, new_false_positives = [], []
+
+    for key in sorted(set(base_errors) | set(cand_errors)):
+        b_entry = base_errors.get(key, {})
+        c_entry = cand_errors.get(key, {})
+        meta = {
+            "image_id": b_entry.get("image_id", c_entry.get("image_id")),
+            "media_id": b_entry.get("media_id", c_entry.get("media_id")),
+            "filename": b_entry.get("filename", c_entry.get("filename")),
+        }
+
+        b_misses = b_entry.get("misses", {})
+        c_misses = c_entry.get("misses", {})
+        for cls_name in sorted(set(b_misses) | set(c_misses)):
+            b_cnt, c_cnt = int(b_misses.get(cls_name, 0)), int(c_misses.get(cls_name, 0))
+            if c_cnt < b_cnt:
+                fixed_misses.append({**meta, "class_name": cls_name, "baseline_count": b_cnt, "candidate_count": c_cnt})
+            elif c_cnt > b_cnt:
+                new_misses.append({**meta, "class_name": cls_name, "baseline_count": b_cnt, "candidate_count": c_cnt})
+
+        b_fps = b_entry.get("false_positives", {})
+        c_fps = c_entry.get("false_positives", {})
+        for cls_name in sorted(set(b_fps) | set(c_fps)):
+            b_cnt, c_cnt = int(b_fps.get(cls_name, 0)), int(c_fps.get(cls_name, 0))
+            if c_cnt < b_cnt:
+                fixed_false_positives.append({**meta, "class_name": cls_name, "baseline_count": b_cnt, "candidate_count": c_cnt})
+            elif c_cnt > b_cnt:
+                new_false_positives.append({**meta, "class_name": cls_name, "baseline_count": b_cnt, "candidate_count": c_cnt})
+
+    return {
+        "dataset_sha256": baseline.dataset_sha256,
+        "evaluation_split": base_report.get("evaluation_split", "val"),
+        "evaluation_images": base_report.get("evaluation_images", base_report.get("validation_images", 0)),
+        "confidence_threshold": base_report.get("confidence_threshold"),
+        "iou_threshold": base_report.get("iou_threshold"),
+        "runtime": base_report.get("runtime"),
+        "baseline_benchmark_id": baseline.benchmark_id,
+        "candidate_benchmark_id": candidate.benchmark_id,
+        "deltas": {
+            "map50": round(float(cand_report.get("map50", 0.0)) - float(base_report.get("map50", 0.0)), 6),
+            "map50_95": round(float(cand_report.get("map50_95", 0.0)) - float(base_report.get("map50_95", 0.0)), 6),
+            "latency_ms": round(float(cand_report.get("latency_ms", 0.0)) - float(base_report.get("latency_ms", 0.0)), 4),
+            "size_mb": round(float(cand_report.get("size_mb", 0.0)) - float(base_report.get("size_mb", 0.0)), 4),
+        },
+        "changes": {
+            "fixed_misses": fixed_misses,
+            "new_misses": new_misses,
+            "fixed_false_positives": fixed_false_positives,
+            "new_false_positives": new_false_positives,
+        },
+    }

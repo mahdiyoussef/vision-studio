@@ -29,9 +29,9 @@ def detect_device(requested: Optional[str] = None) -> str:
     return "cpu"
 
 
-def _synthetic_epoch_metrics(epoch: int, epochs: int) -> Dict[str, Any]:
+def _synthetic_epoch_metrics(epoch: int, epochs: int, task: str = "detect") -> Dict[str, Any]:
     progress = epoch / float(max(epochs, 1))
-    return {
+    base = {
         "epoch": epoch,
         "box_loss": max(0.05, round(1.5 - 1.2 * progress + 0.05 * (epoch % 2), 4)),
         "cls_loss": max(0.02, round(1.2 - 1.0 * progress + 0.03 * (epoch % 2), 4)),
@@ -41,6 +41,10 @@ def _synthetic_epoch_metrics(epoch: int, epochs: int) -> Dict[str, Any]:
         "precision": min(0.95, round(0.3 + 0.6 * progress, 4)),
         "recall": min(0.92, round(0.25 + 0.62 * progress, 4)),
     }
+    if task == "segment":
+        base["mask_loss"] = max(0.01, round(0.8 - 0.6 * progress, 4))
+        base["mask_map50"] = min(0.98, round(0.2 + 0.75 * progress, 4))
+    return base
 
 
 async def run_epochs(
@@ -54,13 +58,14 @@ async def run_epochs(
     device: str = "cpu",
     demo_mode: bool = False,
     artifact_directory: str | None = None,
+    task_type: str = "detect",
 ) -> Dict[str, Any]:
     if demo_mode:
         for epoch in range(1, epochs + 1):
             if is_cancelled():
                 raise asyncio.CancelledError()
             await asyncio.sleep(0.15)
-            metrics = _synthetic_epoch_metrics(epoch, epochs)
+            metrics = _synthetic_epoch_metrics(epoch, epochs, task_type)
             res = on_epoch(metrics)
             if asyncio.iscoroutine(res):
                 await res
@@ -102,6 +107,9 @@ async def run_epochs(
                     "precision": float(validation.get("metrics/precision(B)", 0) or 0),
                     "recall": float(validation.get("metrics/recall(B)", 0) or 0),
                 }
+                if task_type == "segment":
+                    point["mask_loss"] = float(losses.get("train/seg_loss", 0) or 0)
+                    point["mask_map50"] = float(validation.get("metrics/mAP50(M)", 0) or 0)
                 asyncio.run_coroutine_threadsafe(_push(point), loop).result()
                 last_epoch = epoch
             except Exception:
@@ -127,6 +135,7 @@ async def run_epochs(
                 workers=int(config.get("workers", 0)),
                 seed=int(config.get("seed", 0)),
                 patience=int(config.get("patience", 10)),
+                task=task_type,
                 project=save_dir,
                 name="weights",
                 exist_ok=True,

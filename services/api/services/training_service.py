@@ -39,12 +39,19 @@ ALLOWED_YAML_KEYS = {
     "patience": (int,),
     "conf": (float, int),
     "iou": (float, int),
+    # Segmentation-specific keys
+    "task": (str,),
+    "overlap_mask": (bool,),
+    "mask_ratio": (int,),
 }
 
 PRESET_CONFIGS = {
     "nano-fast": {"epochs": 5, "batch": 8, "imgsz": 416, "workers": 2, "patience": 10},
     "small-accurate": {"epochs": 20, "batch": 8, "imgsz": 640, "workers": 4, "patience": 20},
     "cpu-debug": {"epochs": 1, "batch": 4, "imgsz": 320, "workers": 0, "patience": 5},
+    # Segmentation presets
+    "segmentation-nano": {"epochs": 10, "batch": 4, "imgsz": 640, "workers": 2, "task": "segment", "patience": 10},
+    "segmentation-small": {"epochs": 30, "batch": 8, "imgsz": 640, "workers": 4, "task": "segment", "patience": 20},
 }
 
 VALUE_RANGES = {
@@ -172,7 +179,7 @@ async def run_training_job_background(run_id: str, shutdown: asyncio.Event | Non
                 tmp_dir = mkdtemp(prefix=f"vs-train-{run_id}-")
                 data_file = await asyncio.to_thread(
                     materialize_training_snapshot, snapshot.manifest, snapshot.sha256, SNAPSHOT_BLOBS, Path(tmp_dir),
-                    recipe.recipe if recipe else None,
+                    recipe.recipe if recipe else None, task_type=config.get("task", "detect"),
                 )
                 data_yaml_path = str(data_file)
 
@@ -182,7 +189,7 @@ async def run_training_job_background(run_id: str, shutdown: asyncio.Event | Non
                 epochs=int(config.get("epochs", 5)), run_id=run_id, config=config,
                 is_cancelled=should_stop, on_epoch=record_epoch, data_yaml_path=data_yaml_path,
                 model_variant=run.model_variant or "yolov8n.pt", device=device, demo_mode=demo,
-                artifact_directory=token,
+                artifact_directory=token, task_type=config.get("task", "detect"),
             )
             if should_stop():
                 raise asyncio.CancelledError()

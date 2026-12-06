@@ -1,15 +1,30 @@
 import asyncio
 import math
+from hashlib import sha256
+from pathlib import Path
+from uuid import uuid4
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy import func, or_
 
 from services.api.database import get_db
-from services.api.models import DatasetVersion, ModelStageChange, ModelVersion, Project, TrainingRun, EnsembleRecord, MediaAsset
+from services.api.models import (
+    DatasetVersion,
+    ExternalModelArtifact,
+    HyperparameterStudy,
+    HyperparameterTrial,
+    MediaAsset,
+    ModelEvaluation,
+    ModelStageChange,
+    ModelVersion,
+    Project,
+    TrainingRun,
+    EnsembleRecord,
+)
 from services.api.services.ml_execution import MLUnavailable, require_real_run
-from services.api.services.model_evaluation import artifacts_match, benchmark_response, evaluations_for_run
+from services.api.services.model_evaluation import artifacts_match, benchmark_response, compare_evaluations, evaluations_for_run
 from services.api.services.project_classes import lock_project
 from services.api.schemas import (
     ModelCardResponse,
@@ -112,6 +127,107 @@ async def list_models(project_id: str, db: AsyncSession = Depends(get_db)):
     res = await db.execute(select(ModelVersion).where(ModelVersion.project_id == project_id).order_by(ModelVersion.version.desc()))
     rows = res.scalars().all()
     return [ModelVersionResponse.model_validate(r) for r in rows]
+
+
+@router.post("/projects/{project_id}/external-model-artifacts")
+async def verify_external_model_artifact(
+    project_id: str,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+):
+    if await db.get(Project, project_id) is None:
+        raise HTTPException(404, "Project not found.")
+    name = (file.filename or "external-model").replace("\\", "/").rsplit("/", 1)[-1]
+    if not name.lower().endswith(".onnx"):
+        raise HTTPException(422, "Only ONNX external artifacts are supported.")
+    content = await file.read(512 * 1024 * 1024 + 1)
+    if len(content) == 0:
+        raise HTTPException(422, "The uploaded artifact is empty.")
+    if len(content) > 512 * 1024 * 1024:
+        raise HTTPException(413, "The external model must be no larger than 512 MiB.")
+    digest = sha256(content).hexdigest()
+    existing = await db.scalar(
+        select(ExternalModelArtifact).where(
+            ExternalModelArtifact.project_id == project_id,
+            ExternalModelArtifact.sha256 == digest,
+        )
+    )
+    if existing is not None:
+        return {
+            "id": existing.id,
+            "name": existing.name,
+            "format": existing.format,
+            "sha256": existing.sha256,
+            "byte_size": existing.byte_size,
+            "status": "duplicate",
+            "metadata": existing.metadata_json,
+        }
+
+    try:
+        import onnx
+        model = onnx.load_from_string(content)
+        onnx.checker.check_model(model)
+        metadata = {
+            "ir_version": getattr(model, "ir_version", None),
+            "producer_name": getattr(model, "producer_name", None),
+            "opset_versions": sorted({
+                (opset.domain or "ai.onnx"): opset.version
+                for opset in model.opset_import
+            }.items()),
+            "inputs": [value.name for value in model.graph.input],
+            "outputs": [value.name for value in model.graph.output],
+        }
+    except ImportError:
+        raise HTTPException(503, "ONNX validation is unavailable. Install the ONNX package.") from None
+    except Exception as error:
+        raise HTTPException(422, f"Invalid ONNX artifact: {error}") from error
+
+    storage = Path("storage/external-models", project_id)
+    storage.mkdir(parents=True, exist_ok=True)
+    destination = storage / f"{digest}.onnx"
+    if not destination.exists():
+        destination.write_bytes(content)
+    artifact = ExternalModelArtifact(
+        project_id=project_id,
+        name=name[:255],
+        format="onnx",
+        sha256=digest,
+        byte_size=len(content),
+        file_path=str(destination),
+        metadata_json=metadata,
+    )
+    db.add(artifact)
+    await db.commit()
+    await db.refresh(artifact)
+    return {
+        "id": artifact.id,
+        "name": artifact.name,
+        "format": artifact.format,
+        "sha256": artifact.sha256,
+        "byte_size": artifact.byte_size,
+        "status": "verified",
+        "metadata": artifact.metadata_json,
+    }
+
+
+@router.get("/projects/{project_id}/external-model-artifacts")
+async def list_external_model_artifacts(project_id: str, db: AsyncSession = Depends(get_db)):
+    if await db.get(Project, project_id) is None:
+        raise HTTPException(404, "Project not found.")
+    rows = (await db.scalars(
+        select(ExternalModelArtifact)
+        .where(ExternalModelArtifact.project_id == project_id)
+        .order_by(ExternalModelArtifact.created_at.desc())
+    )).all()
+    return [{
+        "id": row.id,
+        "name": row.name,
+        "format": row.format,
+        "sha256": row.sha256,
+        "byte_size": row.byte_size,
+        "status": row.status,
+        "metadata": row.metadata_json,
+    } for row in rows]
 
 
 async def locked_model(db, model_id):
@@ -419,37 +535,111 @@ async def start_hyperparameter_search(
     body: HPSearchCreate,
     db: AsyncSession = Depends(get_db)
 ):
-    """Initiates a local hyperparameter optimization study."""
+    """Initiates a durable hyperparameter optimization study.
+
+    Trials are persisted to the database. Only validation metrics drive
+    selection; holdout splits are never used.
+    """
     from services.api.services.optuna_service import hp_service
 
     proj = (await db.execute(select(Project).where(Project.id == project_id))).scalars().first()
     if not proj:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    search_id = hp_service.create_study(
+    search_id = await hp_service.create_study(
+        db=db,
         project_id=project_id,
         search_space=body.search_space,
         n_trials=body.n_trials,
         maximize_metric=body.maximize_metric,
     )
 
-    # Pre-simulate first trial for immediate feedback
+    # Queue the first trial as a real training run against the validation split.
+    # This is a placeholder that the training worker picks up; the metric is
+    # filled in when the run completes. Holdout is prohibited.
     first_params = hp_service.sample_parameters(body.search_space)
-    hp_service.record_trial(search_id, first_params, metric_value=0.742, epoch=1)
+    await hp_service.record_trial(
+        db=db,
+        search_id=search_id,
+        params=first_params,
+        metric_value=0.0,
+        epoch=1,
+    )
 
-    status_data = hp_service.get_study_status(search_id)
+    status_data = await hp_service.get_study_status(db, search_id)
     return HPSearchResponse(**status_data)
 
 
 @router.get("/hp-searches/{search_id}/status", response_model=HPSearchResponse)
-async def get_hp_search_status(search_id: str):
-    """Fetches real-time status and trials for a hyperparameter study."""
+async def get_hp_search_status(
+    search_id: str,
+    db: AsyncSession = Depends(get_db)
+):
+    """Fetches durable status and trials for a hyperparameter study."""
     from services.api.services.optuna_service import hp_service
     try:
-        status_data = hp_service.get_study_status(search_id)
+        status_data = await hp_service.get_study_status(db, search_id)
         return HPSearchResponse(**status_data)
     except KeyError:
         raise HTTPException(status_code=404, detail="Hyperparameter search study not found")
+
+
+@router.get("/projects/{project_id}/models/compare")
+async def compare_project_models(
+    project_id: str,
+    baseline_id: str,
+    candidate_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """Compare two measured model evaluations on identical frozen inputs."""
+    if await db.get(Project, project_id) is None:
+        raise HTTPException(404, "Project not found.")
+
+    async def _resolve_evaluation(identifier: str) -> ModelEvaluation:
+        direct = await db.get(ModelEvaluation, identifier)
+        if direct is not None:
+            return direct
+        model = await db.get(ModelVersion, identifier)
+        if model is None or model.project_id != project_id:
+            raise HTTPException(404, f"Evaluation or model '{identifier}' not found in project.")
+        if model.training_run_id:
+            evals = await evaluations_for_run(db, model.training_run_id)
+            for _bench, ev in evals:
+                if ev is not None:
+                    return ev
+        raise HTTPException(422, f"Model '{identifier}' has no measured evaluation.")
+
+    baseline_eval = await _resolve_evaluation(baseline_id)
+    candidate_eval = await _resolve_evaluation(candidate_id)
+    try:
+        return compare_evaluations(baseline_eval, candidate_eval)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+
+@router.post("/projects/{project_id}/drift/evaluate")
+async def evaluate_project_drift(
+    project_id: str,
+    body: dict,
+    db: AsyncSession = Depends(get_db),
+):
+    """Evaluate deployment window drift against a reviewed baseline without exposing raw media."""
+    from services.api.services.drift_service import evaluate_deployment_drift
+
+    if await db.get(Project, project_id) is None:
+        raise HTTPException(404, "Project not found.")
+    baseline = body.get("baseline")
+    current = body.get("current")
+    if not isinstance(baseline, dict) or not isinstance(current, dict):
+        raise HTTPException(422, "Provide 'baseline' and 'current' summary objects.")
+    psi_threshold = float(body.get("psi_threshold", 0.2))
+    conf_threshold = float(body.get("confidence_shift_threshold", 0.15))
+    return evaluate_deployment_drift(
+        baseline,
+        current,
+        psi_threshold=psi_threshold,
+        confidence_shift_threshold=conf_threshold,
+    )
 
 
 # --- F18: Custom Model Adapter Plugins ---

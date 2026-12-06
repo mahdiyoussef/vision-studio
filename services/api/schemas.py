@@ -878,6 +878,7 @@ class HPSearchResponse(BaseModel):
     best_params: Optional[Dict[str, Any]] = None
     best_value: Optional[float] = None
     trials: List[Dict[str, Any]] = Field(default_factory=list)
+    backend: str = "random"
 
 
 # --- F11: Synthetic Data Generator Schemas ---

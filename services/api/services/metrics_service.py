@@ -124,7 +124,7 @@ def compute_pr_curve(
         points.append({"precision": round(float(p), 4), "recall": round(float(r), 4)})
 
     # AUC calculation using trapezoidal rule
-    auc = float(np.trapz(precisions, recalls))
+    auc = float(np.trapezoid(precisions, recalls))
     auc = max(0.0, min(1.0, auc))
 
     return {

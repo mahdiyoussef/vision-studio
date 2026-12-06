@@ -17,6 +17,53 @@ SUPPORTED_FORMATS = {FORMAT_V1, FORMAT}
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 BLOCK_SIZE = 1024 * 1024
 
+# Task types that the frozen dataset can represent.
+TASK_DETECTION = "detection"
+TASK_SEGMENTATION = "segmentation"
+SUPPORTED_TASKS = {TASK_DETECTION, TASK_SEGMENTATION}
+_TASK_ALIASES = {
+    "detect": TASK_DETECTION,
+    "detection": TASK_DETECTION,
+    "segment": TASK_SEGMENTATION,
+    "segmentation": TASK_SEGMENTATION,
+}
+
+
+def normalize_task_type(task_type: str) -> str:
+    normalized = _TASK_ALIASES.get(task_type)
+    if normalized is None:
+        raise ValueError(f"Unsupported task type '{task_type}'. Supported: {sorted(SUPPORTED_TASKS)}.")
+    return normalized
+
+
+def format_yolo_seg(class_index: int, segmentation: list[float], width: int, height: int) -> str:
+    """Format a single polygon as a YOLO-seg label line.
+
+    YOLO-seg format: class_id x1 y1 x2 y2 ... xn yn (all normalized 0-1).
+    """
+    pts = " ".join(f"{x / width:.6f} {y / height:.6f}" for x, y in segmentation)
+    return f"{class_index} {pts}\n"
+
+
+def polygon_to_points(annotation: dict) -> list[list[float]]:
+    """Extract polygon points from a COCO-style annotation's segmentation field.
+
+    Returns a list of [x, y] point pairs, or [] if no polygon data exists.
+    """
+    segmentation = annotation.get("segmentation", [])
+    if not segmentation:
+        return []
+    # COCO segmentation can be a list of polygons (list of lists of points)
+    # or a RLE dict. We only handle polygon lists here.
+    if isinstance(segmentation, list) and len(segmentation) > 0:
+        first = segmentation[0]
+        if isinstance(first, list) and len(first) >= 6:  # at least 3 points
+            points = []
+            for i in range(0, len(first), 2):
+                points.append([first[i], first[i + 1]])
+            return points
+    return []
+
 
 def manifest_hash(manifest: dict) -> str:
     contents = {key: value for key, value in manifest.items() if key != "info"}
@@ -160,25 +207,73 @@ def _augment_training_image(location: Path, annotations: list[dict], checksum: s
     pipeline = build_albumentations_pipeline(recipe["pipeline_spec"], seed=seed, strict=True)
     with Image.open(location) as image:
         pixels = np.array(image.convert("RGB"))
-    bboxes = [[x, y, x + w, y + h] for x, y, w, h in (ann["bbox"] for ann in annotations)]
-    transformed = pipeline(image=pixels, bboxes=bboxes, category_ids=[ann["category_id"] for ann in annotations])
-    pixels = transformed["image"]
-    out = Image.fromarray(pixels)
-    destination = location.with_suffix(".png")
-    out.save(destination)
-    if destination != location:
-        location.unlink()
-    boxes = [
-        [float(x), float(y), float(x2 - x), float(y2 - y)]
-        for x, y, x2, y2 in transformed["bboxes"]
-    ]
-    return out.width, out.height, list(zip(transformed["category_ids"], boxes, strict=True))
+
+    # Detect whether annotations are segmentation (polygon) or detection (box).
+    has_polygons = any(
+        ann.get("segmentation") or ann.get("annotation_type") in {"polygon", "circle"}
+        for ann in annotations
+    )
+
+    if has_polygons:
+        # Use keypoints for polygon vertex augmentation.
+        all_keypoints: list[list[float]] = []
+        keypoint_meta: list[tuple[int, int]] = []  # (annotation_index, point_index)
+        for ann_index, ann in enumerate(annotations):
+            points = polygon_to_points(ann)
+            for pt_index, pt in enumerate(points):
+                all_keypoints.append([pt[0], pt[1]])
+                keypoint_meta.append((ann_index, pt_index))
+
+        transformed = pipeline(
+            image=pixels,
+            keypoints=all_keypoints if all_keypoints else [],
+        )
+        pixels = transformed["image"]
+        out = Image.fromarray(pixels)
+        destination = location.with_suffix(".png")
+        out.save(destination)
+        if destination != location:
+            location.unlink()
+
+        # Rebuild per-annotation polygons from transformed keypoints.
+        result_polygons: dict[int, list[list[float]]] = {i: [] for i in range(len(annotations))}
+        transformed_keypoints = transformed.get("keypoints", [])
+        for (ann_index, pt_index), pt in zip(keypoint_meta, transformed_keypoints):
+            result_polygons[ann_index].append([float(pt[0]), float(pt[1])])
+
+        width, height = out.width, out.height
+        boxes = []
+        for ann_index, ann in enumerate(annotations):
+            poly = result_polygons.get(ann_index, [])
+            if not poly:
+                # Fallback to bbox if polygon was lost.
+                bbox = ann.get("bbox", {})
+                boxes.append((ann["category_id"], [bbox.get("x", 0), bbox.get("y", 0),
+                                                     bbox.get("w", 0), bbox.get("h", 0)]))
+            else:
+                boxes.append((ann["category_id"], poly))
+        return width, height, boxes
+    else:
+        bboxes = [[x, y, x + w, y + h] for x, y, w, h in (ann["bbox"] for ann in annotations)]
+        transformed = pipeline(image=pixels, bboxes=bboxes, category_ids=[ann["category_id"] for ann in annotations])
+        pixels = transformed["image"]
+        out = Image.fromarray(pixels)
+        destination = location.with_suffix(".png")
+        out.save(destination)
+        if destination != location:
+            location.unlink()
+        boxes = [
+            [float(x), float(y), float(x2 - x), float(y2 - y)]
+            for x, y, x2, y2 in transformed["bboxes"]
+        ]
+        return out.width, out.height, list(zip(transformed["category_ids"], boxes, strict=True))
 
 
 def materialize_training_snapshot(
     manifest: dict, sha256: str, blobs: Path, destination: Path, recipe: dict | None = None,
-    include_holdout: bool = False,
+    include_holdout: bool = False, task_type: str = TASK_DETECTION,
 ) -> Path:
+    task_type = normalize_task_type(task_type)
     validate_training_snapshot(manifest, sha256)
     if recipe is not None:
         from albumentations import __version__ as augmentation_version
@@ -219,8 +314,28 @@ def materialize_training_snapshot(
                 raise ValueError(f"Could not apply the pinned recipe to {image['file_name']}. {error}") from error
         else:
             width, height = image["width"], image["height"]
-            boxes = [(ann["category_id"], ann["bbox"]) for ann in image_annotations]
-        lines = [format_yolo_box(class_ids[class_id], box, width, height) for class_id, box in boxes]
+            boxes = [(ann["category_id"], ann) for ann in image_annotations]
+
+        lines = []
+        for class_id, ann_or_box in boxes:
+            if task_type == TASK_SEGMENTATION:
+                if isinstance(ann_or_box, dict):
+                    points = polygon_to_points(ann_or_box)
+                    if points:
+                        lines.append(format_yolo_seg(class_ids[class_id], points, width, height))
+                    else:
+                        bbox = ann_or_box.get("bbox", [0.0, 0.0, 0.0, 0.0])
+                        box = bbox if isinstance(bbox, (list, tuple)) else [
+                            bbox.get("x", 0.0), bbox.get("y", 0.0), bbox.get("w", 0.0), bbox.get("h", 0.0)
+                        ]
+                        lines.append(format_yolo_box(class_ids[class_id], box, width, height))
+                elif isinstance(ann_or_box, (list, tuple)) and ann_or_box and isinstance(ann_or_box[0], (list, tuple)):
+                    lines.append(format_yolo_seg(class_ids[class_id], ann_or_box, width, height))
+                else:
+                    lines.append(format_yolo_box(class_ids[class_id], ann_or_box, width, height))
+            else:
+                box = ann_or_box["bbox"] if isinstance(ann_or_box, dict) else ann_or_box
+                lines.append(format_yolo_box(class_ids[class_id], box, width, height))
         label = destination / "labels" / image["split"] / f"{int(image['id'])}.txt"
         label.write_text("".join(lines), encoding="utf-8")
 
