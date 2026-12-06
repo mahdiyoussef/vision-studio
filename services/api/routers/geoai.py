@@ -180,11 +180,26 @@ async def _publish_raster(project_id, filename, key, raster, db):
     try:
         await lock_project(db, project_id)
         if await db.get(MediaAsset, media_id) is None:
+            from datetime import datetime, timezone
+
             await asyncio.to_thread(_place_raster, storage, thumbnail, raster.png)
             published = True
+            meta = raster.metadata or {}
+            source_lineage = {
+                "retrieved_at": datetime.now(timezone.utc).isoformat(),
+                "source_sha256": meta.get("sha256"),
+                "crs": meta.get("crs"),
+                "bands": meta.get("bands"),
+                "license": meta.get("license"),
+                "stac_collection": meta.get("collection"),
+                "stac_item": meta.get("item_id"),
+                "stac_asset": meta.get("asset"),
+                "query_window": raster.bounds,
+            }
             db.add(MediaAsset(
                 id=media_id, project_id=project_id, filename=f"{filename}.png", file_path=str(storage),
                 thumbnail_path=str(thumbnail), mime_type="image/png", width=raster.width, height=raster.height,
+                source_lineage=source_lineage,
             ))
             await db.flush()
         reference = await db.get(MediaGeoReference, media_id)

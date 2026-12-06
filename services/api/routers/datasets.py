@@ -190,3 +190,28 @@ async def get_active_learning_queue(
     candidates = await ActiveLearningService().rank_candidates(db, project_id, limit=bounded_limit)
     return {"project_id": project_id, "count": len(candidates), "candidates": candidates}
 
+
+@router.post("/projects/{project_id}/workflows/preview")
+async def preview_project_workflow(
+    project_id: str,
+    body: dict,
+    db: AsyncSession = Depends(get_db),
+):
+    """Preview which workflow steps reuse cached hashes vs execute, and list their writes."""
+    from pathlib import Path
+    from services.api.services.workflow_runner import StepSpec, WorkflowRunner
+
+    if await db.get(Project, project_id) is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    requested_steps = body.get("steps") or [
+        {"name": "validate", "params": {"project_id": project_id}, "writes": []},
+        {"name": "snapshot", "params": {"train_ratio": body.get("train_ratio", 0.8), "holdout_ratio": body.get("holdout_ratio", 0.0)}, "writes": ["dataset_versions"]},
+    ]
+    state_path = Path("storage/workflows", f"{project_id}.json")
+    runner = WorkflowRunner(state_path=state_path)
+    specs = [
+        StepSpec(name=str(s["name"]), params=dict(s.get("params") or {}), fn=lambda _out: {}, writes=list(s.get("writes") or []))
+        for s in requested_steps
+    ]
+    return runner.run(specs, dry_run=True)
+

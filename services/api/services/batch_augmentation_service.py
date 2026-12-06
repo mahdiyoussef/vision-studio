@@ -65,6 +65,13 @@ def _preview_image(media, spec, seed):
     return image_to_base64(source), image_to_base64(Image.fromarray(result["image"])), retained
 
 
+CAPTURE_CONDITION_PROFILES = {
+    "low_light": [{"name": "RandomBrightnessContrast", "params": {"brightness_limit": [-0.35, -0.1], "contrast_limit": [-0.2, 0.1], "p": 1.0}}],
+    "motion_blur": [{"name": "Blur", "params": {"blur_limit": 7, "p": 1.0}}],
+    "weather_glare": [{"name": "RandomBrightnessContrast", "params": {"brightness_limit": [0.15, 0.35], "contrast_limit": [0.1, 0.25], "p": 1.0}}],
+}
+
+
 async def run_batch_augmentation_preview(
     recipe_id: str, db: AsyncSession, sample_limit: int = 8, seed: int = 0,
 ):
@@ -96,13 +103,30 @@ async def run_batch_augmentation_preview(
             "survival_rate": len(kept) / len(image.annotations) if image.annotations else None,
         })
 
+    per_class = [
+        {"class_id": class_id, "name": names.get(class_id, "Unknown"),
+         "original": count, "surviving": survivors[class_id]}
+        for class_id, count in sorted(totals.items())
+    ]
+    survival_warnings = [
+        {
+            "class_id": row["class_id"],
+            "class_name": row["name"],
+            "original": row["original"],
+            "surviving": row["surviving"],
+            "lost": row["original"] - row["surviving"],
+            "survival_rate": round(row["surviving"] / row["original"], 4) if row["original"] else 1.0,
+            "severity": "critical" if row["surviving"] == 0 else "warning",
+            "message": f"Class '{row['name']}' lost {row['original'] - row['surviving']} of {row['original']} boxes under seed {seed}.",
+        }
+        for row in per_class
+        if row["surviving"] < row["original"]
+    ]
+
     return {
         "recipe_id": recipe_id, "seed": seed, "total_samples": len(samples),
         "overall_survival_rate": survivors.total() / totals.total() if totals else None,
         "samples": samples,
-        "per_class": [
-            {"class_id": class_id, "name": names.get(class_id, "Unknown"),
-             "original": count, "surviving": survivors[class_id]}
-            for class_id, count in sorted(totals.items())
-        ],
+        "per_class": per_class,
+        "survival_warnings": survival_warnings,
     }

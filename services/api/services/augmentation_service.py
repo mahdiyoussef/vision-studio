@@ -15,6 +15,9 @@ SUPPORTED_TRANSFORMS = {
     "Blur": lambda p=0.5, blur_limit=7: A.Blur(p=p, blur_limit=blur_limit),
     "CLAHE": lambda p=0.5, clip_limit=4.0: A.CLAHE(p=p, clip_limit=clip_limit),
     "GaussNoise": lambda p=0.5: A.GaussNoise(p=p),
+    "Crop": lambda p=1.0, x_min=0, y_min=0, x_max=100, y_max=100: A.Crop(
+        x_min=x_min, y_min=y_min, x_max=x_max, y_max=y_max, p=p
+    ),
 }
 
 

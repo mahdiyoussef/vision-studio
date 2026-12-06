@@ -461,3 +461,118 @@ async def test_camera_fleet_diagnostics_masks_credentials(
     assert "supersecret" not in cam["masked_url"]
     assert "admin" not in cam["masked_url"]
     assert cam["masked_url"] == "rtsp://192.168.1.50:554/stream1"
+
+
+@pytest.mark.asyncio
+async def test_stac_raster_publish_preserves_source_lineage(
+    db_session: AsyncSession, monkeypatch, tmp_path: Path,
+):
+    import services.api.routers.geoai as geoai_router
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(geoai_router, "STORAGE_DIR", str(tmp_path / "storage"))
+    project = Project(name="stac-lineage-proj", task_type="detection", user_id="test-user")
+    db_session.add(project)
+    await db_session.commit()
+
+    buf = io.BytesIO()
+    Image.new("RGB", (32, 32), (10, 100, 200)).save(buf, format="PNG")
+    raster = SimpleNamespace(
+        png=buf.getvalue(),
+        width=32,
+        height=32,
+        bounds={"south": 1.0, "west": 2.0, "north": 1.5, "east": 2.5},
+        metadata={
+            "sha256": "deadbeef" * 8,
+            "crs": "EPSG:4326",
+            "bands": 3,
+            "license": "CC-BY-4.0",
+            "collection": "sentinel-2-l2a",
+            "item_id": "S2A_ITEM_1",
+            "asset": "visual",
+        },
+    )
+    res = await geoai_router._publish_raster(project.id, "S2A_ITEM_1", "test-key", raster, db_session)
+    asset = await db_session.get(MediaAsset, res["media_id"])
+    assert asset is not None
+    assert asset.source_lineage["source_sha256"] == "deadbeef" * 8
+    assert asset.source_lineage["license"] == "CC-BY-4.0"
+    assert asset.source_lineage["stac_collection"] == "sentinel-2-l2a"
+    assert asset.source_lineage["crs"] == "EPSG:4326"
+
+
+@pytest.mark.asyncio
+async def test_augmentation_survival_warnings_and_capture_profiles(
+    db_session: AsyncSession, tmp_path: Path,
+):
+    from services.api.models import Annotation, AugmentationRecipe, ProjectClass
+    from services.api.services.batch_augmentation_service import (
+        CAPTURE_CONDITION_PROFILES,
+        run_batch_augmentation_preview,
+    )
+
+    assert {"low_light", "motion_blur", "weather_glare"}.issubset(CAPTURE_CONDITION_PROFILES)
+
+    project = Project(name="aug-warn-proj", task_type="detection", user_id="test-user")
+    db_session.add(project)
+    await db_session.commit()
+
+    cls = ProjectClass(project_id=project.id, name="tiny_defect", color="#ff0000")
+    db_session.add(cls)
+    await db_session.commit()
+
+    img_path = _write_png(tmp_path / "aug.png", (50, 50, 50), size=(200, 200))
+    media = MediaAsset(project_id=project.id, filename="aug.png", file_path=str(img_path), width=200, height=200)
+    db_session.add(media)
+    await db_session.commit()
+
+    # Tiny box near the corner so RandomSizedCrop drops it
+    db_session.add(
+        Annotation(
+            media_id=media.id, project_class_id=cls.id, annotation_type="bbox",
+            bbox={"x": 0.0, "y": 0.0, "w": 15.0, "h": 15.0}, coordinates={},
+        )
+    )
+    recipe = AugmentationRecipe(
+        project_id=project.id, name="crop-test",
+        pipeline_spec=[{"name": "Crop", "params": {"x_min": 50, "y_min": 50, "x_max": 180, "y_max": 180, "p": 1.0}}],
+    )
+    db_session.add(recipe)
+    await db_session.commit()
+
+    report = await run_batch_augmentation_preview(recipe.id, db_session, sample_limit=4, seed=7)
+    assert len(report["survival_warnings"]) == 1
+    assert report["survival_warnings"][0]["class_name"] == "tiny_defect"
+    assert report["survival_warnings"][0]["severity"] == "critical"
+
+
+def test_workflow_runner_reuses_unchanged_steps_and_invalidates_downstream(tmp_path: Path):
+    from services.api.services.workflow_runner import StepSpec, WorkflowRunner
+
+    state_file = tmp_path / "workflow.json"
+    calls = []
+
+    def make_steps(train_ratio: float):
+        return [
+            StepSpec("validate", {"ok": True}, lambda _out: calls.append("validate") or {"valid": True}, writes=[]),
+            StepSpec("snapshot", {"train_ratio": train_ratio}, lambda _out: calls.append("snapshot") or {"ratio": train_ratio}, writes=["dataset_versions"]),
+            StepSpec("evaluate", {"split": "holdout"}, lambda out: calls.append("evaluate") or {"eval_of": out["snapshot"]["ratio"]}, writes=["model_evaluations"]),
+        ]
+
+    runner = WorkflowRunner(state_path=state_file)
+    first = runner.run(make_steps(0.8))
+    assert [s["status"] for s in first["steps"]] == ["executed", "executed", "executed"]
+    assert calls == ["validate", "snapshot", "evaluate"]
+
+    # Second run with identical params reuses all steps after reload
+    calls.clear()
+    reloaded = WorkflowRunner(state_path=state_file)
+    second = reloaded.run(make_steps(0.8))
+    assert [s["status"] for s in second["steps"]] == ["reused", "reused", "reused"]
+    assert calls == []
+
+    # Changing snapshot param reuses validate, re-executes snapshot AND invalidates downstream evaluate
+    calls.clear()
+    third = reloaded.run(make_steps(0.7))
+    assert [s["status"] for s in third["steps"]] == ["reused", "executed", "executed"]
+    assert calls == ["snapshot", "evaluate"]

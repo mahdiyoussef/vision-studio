@@ -98,6 +98,7 @@ Ranks combine user impact, severity, dependency order, and implementation effort
     **Proposed change:** Store the source asset reference, retrieval time, source checksum where available, CRS/band metadata, and exact query/window in the frozen manifest.
     **Acceptance:** A snapshot retains source and license even if the catalog changes; a changed source checksum is reported rather than silently substituted. Test fixture imports, retries, and manifest integrity.
     **Effort:** M — provider-specific metadata and remote asset stability. Sources: [STAC](https://www.ogc.org/standards/stac/), [COG](https://www.ogc.org/standards/ogc-cloud-optimized-geotiff/).
+    **Status — Partial:** `_publish_raster` in [geoai.py](../services/api/routers/geoai.py) now persists `source_lineage` (`retrieved_at`, `source_sha256`, `crs`, `bands`, `license`, `stac_collection`, `stac_item`, `stac_asset`, `query_window`) on `MediaAsset`. Targeted lineage persistence tests pass; checksum-change warning on re-import remains open. See [test_backlog_features.py](../services/api/tests/test_backlog_features.py).
 
 14. **Feature · P1 — Support multispectral bands without discarding training data.**
     **Problem and evidence:** [raster_georeference.py](../services/api/services/raster_georeference.py) can decode up to 32 bands but selects only one or three for its display PNG. That supports map preview, not a multispectral training pipeline.
@@ -145,6 +146,7 @@ Ranks combine user impact, severity, dependency order, and implementation effort
     **Proposed change:** Add aligned before/after review, per-class survival warnings, and named profiles for capture conditions. Depends on #23.
     **Acceptance:** The same seed reproduces pixels and labels; a crop that removes small objects raises a class-specific warning; rejected edits do not change the saved recipe. Test renderer geometry and packaged keyboard flow.
     **Effort:** M — visual comparison and transform coverage.
+    **Status — Partial:** `run_batch_augmentation_preview` in [batch_augmentation_service.py](../services/api/services/batch_augmentation_service.py) now emits per-class `survival_warnings` when boxes are dropped, and defines `CAPTURE_CONDITION_PROFILES` (`low_light`, `motion_blur`, `weather_glare`). Targeted preview warning tests pass; packaged keyboard comparison UI remains open. See [test_backlog_features.py](../services/api/tests/test_backlog_features.py).
 
 21. **Feature · P1 — Complete task-specific training and scoring.**
     **Problem and evidence:** Guided recipes advertise mask segmentation, but the CPU acceptance path and evaluator are detection-focused; [frozen_dataset.py](../services/api/services/frozen_dataset.py) materializes YOLO boxes. **Hypothesis:** A user cannot currently train and score a real segmentation model from the recipe; shortest check is an opt-in CPU segmentation round trip from polygon import to exported-model evaluation.
@@ -254,6 +256,7 @@ Ranks combine user impact, severity, dependency order, and implementation effort
     **Proposed change:** Add a typed workflow runner that previews writes and reuses a completed step only when its input and parameter hashes match. Depends on #2, #23, and #39.
     **Acceptance:** Interrupted workflows resume at the last valid step; changing split invalidates downstream evaluation and release; keyboard users can inspect and confirm every write. Test a full fixture pipeline and restart recovery.
     **Effort:** L — dependency invalidation and workflow UX.
+    **Status — Partial:** [workflow_runner.py](../services/api/services/workflow_runner.py) and `POST /projects/{project_id}/workflows/preview` implement hash-aware step caching, write-target preview, and downstream invalidation when upstream inputs/parameters change. Targeted runner tests pass; full end-to-end UI workflow execution remains open. See [test_backlog_features.py](../services/api/tests/test_backlog_features.py).
 
 37. **Feature · P2 — Define artifact interchange across the separate web and edge stacks.**
     **Problem and evidence:** The [README](../README.md) describes Electron as `apps/desktop` + `apps/frontend` with FastAPI, and separately describes a React/Flask/cloud/edge platform. Those are distinct surfaces, not one shared UI/API.
