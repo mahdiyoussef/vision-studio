@@ -14,7 +14,11 @@ vi.mock('@/api/studioApi', async (importOriginal) => ({
   fetchReleasePolicy: vi.fn(), saveReleasePolicy: vi.fn(),
 }));
 vi.mock('@/api/trainingApi', () => ({ fetchTrainingRuns: vi.fn() }));
-vi.mock('@/components/datasets/DatasetVersions', () => ({ DatasetVersions: () => null }));
+vi.mock('@/components/datasets/DatasetVersions', () => ({
+  DatasetVersions: ({ onOpenImage }: { onOpenImage?: (mediaId: string, annotationId?: string) => void }) => (
+    onOpenImage && <button onClick={() => onOpenImage('image-1', 'annotation-1')}>Open changed annotation</button>
+  ),
+}));
 vi.mock('@/components/health/DatasetHealth', () => ({ DatasetHealth: () => null }));
 
 const run: TrainingRun = {
@@ -62,6 +66,14 @@ it('uses measured results to enable promotion and keeps historical scores out of
   expect(table).toHaveTextContent('ONNX Runtime test (CPU)');
   expect(table).not.toHaveTextContent('0.991');
   expect(screen.getByRole('button', { name: 'Promote' })).toBeEnabled();
+});
+
+it('opens the image and annotation selected in the dataset diff', async () => {
+  const openImage = vi.fn();
+  render(<MLOpsView projectId="project" onOpenImage={openImage} />);
+  await screen.findByRole('button', { name: 'Promote' });
+  fireEvent.click(screen.getByRole('button', { name: 'Open changed annotation' }));
+  expect(openImage).toHaveBeenCalledWith('image-1', 'annotation-1');
 });
 
 it('evaluates the reserved holdout through its explicit action and labels the result', async () => {

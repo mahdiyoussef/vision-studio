@@ -52,6 +52,8 @@ npm run test:e2e:desktop:ml -- "$PWD/dist/linux-unpacked/visionstudio"
 
 Use a graphical session on the target platform. The test uses an isolated profile and generated images, trains from architecture YAML through the bundled API, reopens Electron, and uses the renderer to evaluate the reserved holdout, save a release policy, and promote the model. It checks the model card for checkpoint and evaluated artifact hashes and audited release evidence.
 
+On Linux, add `--interrupt` after the executable path to stop the test profile's bundled backend after the first saved epoch. The test retries from Electron's startup screen and verifies recovery under the same run and frozen dataset, including ordered event replay and promotion of the recovered checkpoint. The standard desktop acceptance test uses host Python's `zipfile` module to generate its ZIP import fixture.
+
 The desktop tests exercise the real supervisor with disposable child processes. They cover startup deduplication, retry after a failed spawn or crash, invalid readiness messages, health rejection, timeout and child shutdown. Python regression tests cover an initial catalog, legacy upgrade and backup preservation, foreign and newer databases, backup failure, and session authorization.
 
 The packaged smoke test runs Electron itself with an isolated profile and no system Python on PATH. It tests startup rejection of a newer catalog, keyboard retry, image import and readback, project persistence, authenticated WebSocket metrics, unauthenticated API rejection, child shutdown, and the pre-upgrade backup. Run it with an available desktop display or a virtual display. The QA-only `VISIONSTUDIO_TEST_NO_SANDBOX=1` switch is for constrained test runners.

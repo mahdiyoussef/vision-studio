@@ -1,4 +1,5 @@
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -100,6 +101,99 @@ function startTraining(window, projectId, name, epochs) {
       socket.onerror = () => { clearTimeout(timeout); reject(new Error('Training WebSocket could not connect')); };
     });
   }, { projectId, name, epochs });
+}
+
+async function importFixture(window, kind, color) {
+  const directory = join(temporary, `${kind}-images`);
+  await mkdir(directory);
+  const images = await window.evaluate((color) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 32;
+    const context = canvas.getContext('2d');
+    return Array.from({ length: 9 }, (_, index) => {
+      context.fillStyle = `rgb(${color}, ${index}, 55)`;
+      context.fillRect(0, 0, 32, 32);
+      return canvas.toDataURL().split(',')[1];
+    });
+  }, color);
+  for (const [index, content] of [...images, images[0]].entries()) {
+    await writeFile(join(directory, `${kind}-${index}.png`), Buffer.from(content, 'base64'));
+  }
+  if (kind === 'folder') return directory;
+  const archive = join(temporary, 'import.zip');
+  const python = process.env.VISIONSTUDIO_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
+  execFileSync(python, ['-m', 'zipfile', '-c', archive, directory]);
+  return archive;
+}
+
+async function importSessions(window, projectId) {
+  return window.evaluate(async (id) => {
+    const response = await fetch(`/projects/${id}/imports`);
+    if (!response.ok) throw new Error(await response.text());
+    return response.json();
+  }, projectId);
+}
+
+async function verifyImportRecovery(window, projectId, kind, fixture) {
+  const openImport = () => window.getByRole('button', { name: 'Import folder or ZIP' }).press('Enter');
+  const dialog = () => window.getByRole('dialog', { name: 'Import dataset images' });
+  await openImport();
+  const choose = dialog().getByRole('button', { name: kind === 'folder' ? 'Choose folder' : 'Choose ZIP' });
+  const [chooser] = await Promise.all([window.waitForEvent('filechooser'), choose.press('Enter')]);
+  await chooser.setFiles(fixture);
+  await expect(dialog().getByRole('status').filter({ hasText: '9 ready · 0 imported' })).toBeVisible();
+  const [preview] = await importSessions(window, projectId);
+  expect(preview.receipt.kind).toBe(kind);
+  expect(preview.entries.filter(row => row.status === 'duplicate')).toHaveLength(1);
+
+  // Hold delivery of the first real, committed batch response so the renderer cannot start another batch.
+  const applyPath = `/projects/${projectId}/imports/${preview.id}/apply`;
+  await window.evaluate((path) => {
+    const request = window.fetch.bind(window);
+    window.fetch = async (input, options) => {
+      const response = await request(input, options);
+      if (String(input).endsWith(path) && options?.method === 'POST') {
+        await new Promise(release => { window.releaseImportBatch = release; });
+      }
+      return response;
+    };
+  }, applyPath);
+  await dialog().getByRole('button', { name: 'Import remaining files' }).press('Enter');
+  await expect.poll(() => window.evaluate(() => typeof window.releaseImportBatch)).toBe('function');
+  await expect.poll(async () => (await importSessions(window, projectId)).find(row => row.id === preview.id).remaining).toBe(1);
+  const committed = (await importSessions(window, projectId)).find(row => row.id === preview.id);
+  expect(committed.entries.filter(row => row.status === 'imported')).toHaveLength(8);
+  if (kind === 'folder') {
+    await dialog().getByRole('button', { name: 'Pause after current batch' }).press('Enter');
+    await window.evaluate(() => window.releaseImportBatch());
+    await expect(dialog().getByRole('status')).toContainText('1 ready · 8 imported');
+  }
+  await close();
+  window = await launch();
+  await expectOnline(window);
+  await window.getByRole('button', { name: 'Open Workspace' }).press('Enter');
+  await window.getByRole('navigation', { name: 'Workspace' }).getByRole('button', { name: 'Labeling' }).press('Enter');
+  await openImport();
+  const saved = dialog().getByRole('combobox', { name: 'Saved import' });
+  await saved.press('Home');
+  await saved.press('ArrowDown');
+  await expect(saved).toHaveValue(preview.id);
+  await expect(dialog().getByRole('status')).toContainText('1 ready · 8 imported');
+  await dialog().getByRole('button', { name: 'Import remaining files' }).press('Enter');
+  await expect(dialog().getByRole('status')).toContainText('0 ready · 9 imported');
+  const completed = (await importSessions(window, projectId)).find(row => row.id === preview.id);
+  const projectFiles = await window.evaluate(async (id) => {
+    const response = await fetch(`/projects/${id}/media`);
+    if (!response.ok) throw new Error(await response.text());
+    return response.json();
+  }, projectId);
+  const imported = completed.entries.filter(row => row.status === 'imported');
+  expect(completed.entries.filter(row => row.status === 'duplicate')).toHaveLength(1);
+  expect(imported.map(row => row.media_id).sort())
+    .toEqual(projectFiles.filter(row => row.filename.startsWith(`${kind}-`)).map(row => row.id).sort());
+  expect(imported).toEqual(expect.arrayContaining(committed.entries.filter(row => row.status === 'imported')));
+  await dialog().press('Escape');
+  return window;
 }
 
 try {
@@ -488,6 +582,64 @@ try {
   const selectedId = await storedImage.inputValue();
   expect(comparisonRequests).toEqual([[selectedId, variants[0].id], [selectedId, variants[1].id]]);
   expect((await alternate.boundingBox()).x).toBeGreaterThan((await primary.boundingBox()).x);
+
+  const maintenance = await window.evaluate(async ({ project, media }) => {
+    async function request(path, options) {
+      const response = await fetch(path, options);
+      if (!response.ok) throw new Error(await response.text());
+      return response.json();
+    }
+    const updated = await request(`/projects/${project.id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ classes: [
+        ...project.classes.map(({ name, color }) => ({ name, color })),
+        { name: 'Merged object', color: '#2563eb' },
+      ] }),
+    });
+    const source = project.classes[0];
+    const destination = updated.classes.find(label => label.name === 'Merged object');
+    const affected = await Promise.all(media.map(async ({ id }) => ({
+      mediaId: id,
+      annotations: (await request(`/media/${id}/annotations`)).filter(row => row.project_class_id === source.id),
+    })));
+    return { source, destination, affected: affected.filter(image => image.annotations.length > 0) };
+  }, { project: result.project, media: upload.media });
+  const affectedCount = maintenance.affected.reduce((count, image) => count + image.annotations.length, 0);
+  expect(affectedCount).toBeGreaterThan(0);
+  await window.reload();
+  await window.getByRole('button', { name: 'Open Workspace' }).press('Enter');
+  await window.getByRole('button', { name: 'Settings', exact: true }).press('Enter');
+  const activeLabel = window.getByRole('combobox', { name: 'Active label' });
+  await expect(activeLabel).toHaveValue(maintenance.source.id);
+  const replacement = window.getByRole('combobox', { name: 'Replacement label' });
+  await replacement.press('End');
+  await expect(replacement).toHaveValue(maintenance.destination.id);
+  await window.getByRole('button', { name: 'Preview impact' }).press('Enter');
+  await expect(window.getByText(
+    `Move ${affectedCount} annotations across ${maintenance.affected.length} images from ${maintenance.source.name} to Merged object.`,
+  )).toBeVisible();
+  await window.getByRole('button', { name: 'Confirm merge' }).press('Enter');
+  await expect(window.getByText('Labels merged.', { exact: true })).toBeVisible();
+  await expect(activeLabel).toHaveValue(maintenance.destination.id);
+  await window.reload();
+  for (const image of maintenance.affected) {
+    const stored = await savedAnnotations(window, image.mediaId);
+    expect(stored).toEqual(expect.arrayContaining(image.annotations.map(annotation =>
+      expect.objectContaining({ id: annotation.id, project_class_id: maintenance.destination.id, bbox: annotation.bbox }),
+    )));
+  }
+  const classesAfterMerge = await window.evaluate(async (projectId) => {
+    const response = await fetch(`/projects/${projectId}`);
+    if (!response.ok) throw new Error(await response.text());
+    return (await response.json()).classes;
+  }, result.project.id);
+  expect(classesAfterMerge.some(label => label.id === maintenance.source.id)).toBe(false);
+  await window.getByRole('button', { name: 'Open Workspace' }).press('Enter');
+  await window.getByRole('navigation', { name: 'Workspace' }).getByRole('button', { name: 'Labeling' }).press('Enter');
+  for (const [kind, color] of [['folder', 70], ['archive', 90]]) {
+    const fixture = await importFixture(window, kind, color);
+    window = await verifyImportRecovery(window, result.project.id, kind, fixture);
+  }
   expect(externalRequests).toEqual([]);
   await close();
   if (process.platform === 'linux') {
@@ -502,7 +654,7 @@ try {
       await close();
     }
   }
-  console.log('Packaged Electron passed keyboard COCO annotation import and inference job restart, guided setup and labeling, persisted Settings, catalog upgrade, draft and review safeguards, and training event replay.');
+  console.log('Packaged Electron passed folder and ZIP import recovery, keyboard COCO annotation import, inference job restart, guided setup and labeling, persisted Settings, label merge, catalog upgrade, draft and review safeguards, and training event replay.');
 } catch (error) {
   const diagnostic = await readFile(join(profile, 'backend.log'), 'utf8').catch(() => '');
   if (diagnostic) console.error(diagnostic);

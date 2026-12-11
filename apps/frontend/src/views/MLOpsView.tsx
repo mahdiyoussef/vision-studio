@@ -15,7 +15,7 @@ const EMPTY_RELEASE_POLICY: ReleasePolicy = {
   min_map50: null, min_map50_95: null, max_latency_ms: null, max_size_mb: null,
 };
 
-export const MLOpsView: React.FC<{ projectId?: string; onOpenImage?: (mediaId: string) => void }> = ({ projectId, onOpenImage }) => {
+export const MLOpsView: React.FC<{ projectId?: string; onOpenImage?: (mediaId: string, annotationId?: string) => void }> = ({ projectId, onOpenImage }) => {
   const [runs, setRuns] = useState<TrainingRun[]>([]);
   const [sel, setSel] = useState<string[]>([]);
   const [cmp, setCmp] = useState<any>(null);
@@ -144,7 +144,7 @@ export const MLOpsView: React.FC<{ projectId?: string; onOpenImage?: (mediaId: s
       {notice && <p role="status" className="text-sm text-emerald-300">{notice}</p>}
       <div className="registry-grid">
         <div className="min-w-0 space-y-4">
-          <DatasetVersions projectId={projectId} />
+          <DatasetVersions projectId={projectId} onOpenImage={onOpenImage} />
           <DatasetHealth projectId={projectId} />
         </div>
         <div className="min-w-0 space-y-4">
