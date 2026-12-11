@@ -44,6 +44,14 @@ npm run test:frontend
 npm run test:e2e:desktop -- "$PWD/dist/linux-unpacked/visionstudio"
 ```
 
+For the ML profile, build an unpacked bundle with `npm run package:desktop:dir:ml` and run the CPU release acceptance against its executable:
+
+```bash
+npm run test:e2e:desktop:ml -- "$PWD/dist/linux-unpacked/visionstudio"
+```
+
+Use a graphical session on the target platform. The test uses an isolated profile and generated images, trains from architecture YAML through the bundled API, reopens Electron, and uses the renderer to evaluate the reserved holdout, save a release policy, and promote the model. It checks the model card for checkpoint and evaluated artifact hashes and audited release evidence.
+
 The desktop tests exercise the real supervisor with disposable child processes. They cover startup deduplication, retry after a failed spawn or crash, invalid readiness messages, health rejection, timeout and child shutdown. Python regression tests cover an initial catalog, legacy upgrade and backup preservation, foreign and newer databases, backup failure, and session authorization.
 
 The packaged smoke test runs Electron itself with an isolated profile and no system Python on PATH. It tests startup rejection of a newer catalog, keyboard retry, image import and readback, project persistence, authenticated WebSocket metrics, unauthenticated API rejection, child shutdown, and the pre-upgrade backup. Run it with an available desktop display or a virtual display. The QA-only `VISIONSTUDIO_TEST_NO_SANDBOX=1` switch is for constrained test runners.

@@ -26,6 +26,7 @@
     "test:e2e:ml": "node tests/e2e/ml-execution.mjs",
     "test:e2e:training": "node tests/e2e/training-recovery.mjs",
     "test:e2e:desktop": "node tests/e2e/packaged-desktop.mjs",
+    "test:e2e:desktop:ml": "node tests/e2e/packaged-ml.mjs",
     "lint": "npm run lint:frontend && python3 -m ruff check services/api",
     "db:migrate": "alembic -c infra/alembic.ini upgrade head",
     "db:seed": "python3 infra/seed.py"

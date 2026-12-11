@@ -359,7 +359,7 @@ try {
     const response = await fetch(`/dataset-versions/${versions[0].id}/manifest`);
     return (await response.json()).manifest;
   }, result.project.id);
-  expect(frozen.format).toBe('visionstudio.frozen-dataset.v1');
+  expect(frozen).toMatchObject({ format: 'visionstudio.frozen-dataset.v2', holdout_ratio: 0 });
   expect(frozen.images.map((image) => image.split).sort()).toEqual(['train', 'val']);
   expect(frozen.images.every((image) => /^[0-9a-f]{64}$/.test(image.sha256))).toBe(true);
   const backupDir = join(profile, 'catalog-backups');

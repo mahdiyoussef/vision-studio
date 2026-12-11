@@ -9,6 +9,40 @@ on:
       - main
 
 jobs:
+  electron:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:frontend
+      - run: npm run test:desktop
+      - run: npm run build:frontend
+
+  electron-api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            services/api/requirements.txt
+            services/api/requirements-desktop.txt
+      - run: python -m pip install -r services/api/requirements.txt -r services/api/requirements-desktop.txt
+      - name: Test the Electron API with a disposable catalog
+        run: |
+          qa_dir="$(mktemp -d)"
+          ln -s "$GITHUB_WORKSPACE/infra" "$qa_dir/infra"
+          cd "$qa_dir"
+          NO_ALBUMENTATIONS_UPDATE=1 PYTHONPATH="$GITHUB_WORKSPACE" \
+            DATABASE_URL="sqlite+aiosqlite:///$qa_dir/catalog.db" \
+            python -m pytest -q "$GITHUB_WORKSPACE/services/api/tests"
+
   test:
     runs-on: ubuntu-latest
     steps:

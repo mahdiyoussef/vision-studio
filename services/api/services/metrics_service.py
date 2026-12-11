@@ -89,7 +89,7 @@ def compute_pr_curve(
     predictions: List[Dict[str, Any]],
     total_positives: int,
 ) -> Dict[str, Any]:
-    """Compute precision-recall curve points and 11-point interpolated AUC."""
+    """Compute precision-recall curve points and trapezoidal AUC."""
     if total_positives <= 0:
         return {
             "class_name": class_name,
@@ -123,8 +123,8 @@ def compute_pr_curve(
     for r, p in zip(recalls, precisions):
         points.append({"precision": round(float(p), 4), "recall": round(float(r), 4)})
 
-    # AUC calculation using trapezoidal rule
-    auc = float(np.trapezoid(precisions, recalls))
+    interval_precisions = (precisions[:-1] + precisions[1:]) / 2
+    auc = float(np.sum(interval_precisions * np.diff(recalls)))
     auc = max(0.0, min(1.0, auc))
 
     return {
