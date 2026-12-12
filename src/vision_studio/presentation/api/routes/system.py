@@ -1,7 +1,8 @@
-from flask import Blueprint, jsonify
-import psutil
 import platform
 import subprocess
+
+import psutil
+from flask import Blueprint, jsonify
 
 system_bp = Blueprint('system', __name__, url_prefix='/api/system')
 
@@ -35,7 +36,7 @@ def get_gpu_info():
             }
     except Exception:
         pass
-    
+
     # Fallback to RAM if no GPU
     ram = psutil.virtual_memory()
     return {
@@ -48,7 +49,7 @@ def get_gpu_info():
 @system_bp.route('/telemetry', methods=['GET'])
 def get_telemetry():
     cpu_percent = psutil.cpu_percent(interval=0.1)
-    
+
     # disk usage
     disk_usage = psutil.disk_usage('/')
     free_gb = disk_usage.free / (1024 ** 3)
@@ -57,10 +58,10 @@ def get_telemetry():
 
     # cpu model
     cpu_model = get_cpu_model()
-    
+
     # gpu info
     gpu_info = get_gpu_info()
-    
+
     return jsonify({
         "status": "healthy",
         "cpu": {

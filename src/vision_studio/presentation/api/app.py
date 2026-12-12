@@ -1,24 +1,29 @@
+import logging
 import os
 import sys
 from pathlib import Path
+from typing import Any
+
+from flask import Flask, jsonify
+from flask_cors import CORS
+from pymongo import MongoClient
 
 # Ensure src is on python path
 src_dir = str(Path(__file__).resolve().parent.parent.parent.parent)
 if src_dir not in sys.path:
     sys.path.insert(0, src_dir)
 
-from flask import Flask, jsonify
-from flask_cors import CORS
-from pymongo import MongoClient
-import logging
+from vision_studio.application.services.di_container import Container  # noqa: E402
+from vision_studio.presentation.api.webrtc_server import start_webrtc_thread  # noqa: E402
 
-from vision_studio.application.services.di_container import Container
-from vision_studio.presentation.api.webrtc_server import start_webrtc_thread
+
+class VisionStudioApp(Flask):
+    container: Container
 
 def create_app(config_object=None) -> Flask:
-    app = Flask(__name__)
+    app = VisionStudioApp(__name__)
     CORS(app)
-    
+
     # Configure logging
     logging.basicConfig(level=logging.INFO)
 
@@ -27,13 +32,13 @@ def create_app(config_object=None) -> Flask:
 
     # Initialize DI Container
     container = Container()
-    
+
     # Connect to MongoDB
     mongo_uri = os.environ.get("MONGO_URI", "mongodb://localhost:27017")
-    mongo_client = MongoClient(mongo_uri, serverSelectionTimeoutMS=100)
+    mongo_client: MongoClient[dict[str, Any]] = MongoClient(mongo_uri, serverSelectionTimeoutMS=100)
     db = mongo_client["vision_studio"]
     container.db.override(db)
-    
+
     container.wire(modules=[
         "vision_studio.presentation.api.routes.inference",
         "vision_studio.presentation.api.routes.projects",
@@ -44,14 +49,14 @@ def create_app(config_object=None) -> Flask:
     app.container = container
 
     # Register blueprints
-    from vision_studio.presentation.api.routes.inference import inference_bp
-    from vision_studio.presentation.api.routes.projects import projects_bp
-    from vision_studio.presentation.api.routes.webrtc import webrtc_bp
-    from vision_studio.presentation.api.routes.auth_routes import auth_bp
-    from vision_studio.presentation.api.routes.mlops import mlops_bp
-    from vision_studio.presentation.api.routes.analytics import analytics_bp
-    from vision_studio.presentation.api.routes.system import system_bp
     from vision_studio.presentation.api.controllers.dataset_controller import dataset_bp
+    from vision_studio.presentation.api.routes.analytics import analytics_bp
+    from vision_studio.presentation.api.routes.auth_routes import auth_bp
+    from vision_studio.presentation.api.routes.inference import inference_bp
+    from vision_studio.presentation.api.routes.mlops import mlops_bp
+    from vision_studio.presentation.api.routes.projects import projects_bp
+    from vision_studio.presentation.api.routes.system import system_bp
+    from vision_studio.presentation.api.routes.webrtc import webrtc_bp
 
     app.register_blueprint(inference_bp, url_prefix="/api/v1/inference")
     app.register_blueprint(projects_bp, url_prefix="/api/v1/projects")
@@ -61,7 +66,7 @@ def create_app(config_object=None) -> Flask:
     app.register_blueprint(analytics_bp, url_prefix="/api/v1/analytics")
     app.register_blueprint(system_bp, url_prefix="/api/v1/system")
     app.register_blueprint(dataset_bp)
-    
+
     # Start WebRTC Background thread
     start_webrtc_thread()
 
@@ -73,7 +78,7 @@ def create_app(config_object=None) -> Flask:
     def handle_exception(e):
         app.logger.error(f"Unhandled exception: {e}")
         return jsonify({"error": str(e)}), 500
-        
+
     @app.errorhandler(ValueError)
     def handle_value_error(e):
         return jsonify({"error": str(e)}), 400

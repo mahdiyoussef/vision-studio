@@ -1,17 +1,21 @@
-from flask import Blueprint, jsonify, request
-from dependency_injector.wiring import inject, Provide
 import uuid
 
+from dependency_injector.wiring import Provide, inject
+from flask import Blueprint, jsonify, request
+
 from vision_studio.application.services.di_container import Container
-from vision_studio.application.use_cases.manage_project import ManageProjectUseCase
 from vision_studio.application.services.plugin_manager import PluginManager
-from vision_studio.domain.entities.project import Project, DomainConfig
+from vision_studio.application.use_cases.manage_project import ManageProjectUseCase
+from vision_studio.domain.entities.domain_config import (
+    FilterStep,
+    MeasurementGeometry,
+    MeasurementRule,
+)
+from vision_studio.domain.entities.project import DomainConfig, Project
 from vision_studio.domain.value_objects.tolerance import ToleranceBand
-from vision_studio.presentation.api.auth import require_auth, require_admin
+from vision_studio.presentation.api.auth import require_admin, require_auth
 
 projects_bp = Blueprint("projects", __name__)
-
-PROJECT_STATUSES = {}
 
 @projects_bp.route("/plugins", methods=["GET"])
 @require_admin
@@ -21,7 +25,7 @@ def list_plugins(
 ):
     plugin_manager.discover_and_load()
     configs = plugin_manager.list_configs()
-    
+
     return jsonify([{
         "domain_name": c.domain_name,
         "model_type": c.model_type,
@@ -37,22 +41,22 @@ def create_project_from_plugin(
 ):
     data = request.json
     domain_name = data.get("domain_name")
-    
+
     plugin_manager.discover_and_load()
     config = plugin_manager.get_config(domain_name)
-    
+
     if not config:
         return jsonify({"error": f"Plugin {domain_name} not found"}), 404
-        
+
     project = Project(
         id=str(uuid.uuid4()),
         name=data.get("name", f"Project - {domain_name}"),
         description=f"Auto-generated from plugin {domain_name}",
         domain_config=config
     )
-    
+
     use_case.create_project(project)
-    
+
     return jsonify({
         "id": project.id,
         "name": project.name,
@@ -70,7 +74,7 @@ def create_project(
         return jsonify({"error": "Name is required"}), 400
 
     domain_data = data.get("domain_config", {})
-    
+
     tolerances = {}
     for k, v in domain_data.get("tolerances", {}).items():
         tolerances[k] = ToleranceBand(
@@ -78,7 +82,7 @@ def create_project(
             upper=v.get("upper_bound", 0.0),
             lower=v.get("lower_bound", 0.0)
         )
-        
+
     domain_config = DomainConfig(
         domain_name=domain_data.get("domain_name", "custom_domain"),
         model_type=domain_data.get("model_type", "yolo"),
@@ -94,9 +98,9 @@ def create_project(
         description=data.get("description", ""),
         domain_config=domain_config
     )
-    
+
     use_case.create_project(project)
-    
+
     return jsonify({
         "id": project.id,
         "name": project.name,
@@ -113,7 +117,7 @@ def get_project(
     project = use_case.get_project(project_id)
     if not project:
         return jsonify({"error": "Project not found"}), 404
-        
+
     return jsonify({
         "id": project.id,
         "name": project.name,
@@ -138,8 +142,6 @@ def list_projects(
         "status": p.status,
         "domain": p.domain_config.domain_name if hasattr(p, "domain_config") else "Custom"
     } for p in projects])
-
-from vision_studio.domain.entities.domain_config import MeasurementRule, MeasurementGeometry, FilterStep
 
 @projects_bp.route("/<project_id>/qa_config", methods=["GET"])
 @require_auth
@@ -190,12 +192,12 @@ def update_qa_config(
             lower = float(lower_str)
         except ValueError:
             nominal, upper, lower = 0.0, 0.0, 0.0
-            
+
         tolerances[tid] = ToleranceBand(nominal=nominal, upper=upper, lower=lower)
-        
+
     project.domain_config.tolerance_thresholds = tolerances
     use_case.update_project(project)
-    
+
     return jsonify(data)
 
 @projects_bp.route("/<project_id>/measurements", methods=["GET"])
@@ -214,7 +216,7 @@ def get_measurements(
         rule_type = "Distance"
         if rule.geometry == MeasurementGeometry.ANGLE:
             rule_type = "Angle"
-            
+
         result.append({
             "id": i + 1,
             "type": rule_type,
@@ -242,7 +244,7 @@ def update_measurements(
         geom = MeasurementGeometry.CENTROID_DISTANCE
         if rule_type == "Angle":
             geom = MeasurementGeometry.ANGLE
-        
+
         rules.append(MeasurementRule(
             name=f"Rule {item.get('id', '')}",
             source_class=item.get("source", ""),
@@ -272,7 +274,7 @@ def get_filter_nodes(
             { "id": 3, "type": 'Canny Edge', "active": False, "params": { "threshold1": 100, "threshold2": 200 } },
             { "id": 4, "type": 'CLAHE (Contrast)', "active": True, "params": { "clipLimit": 2.0, "tileGridSize": 8 } }
         ])
-        
+
     result = []
     for i, step in enumerate(pipeline):
         result.append({
@@ -325,10 +327,10 @@ def toggle_project_status(
     project = use_case.get_project(project_id)
     if not project:
         return jsonify({"error": "Project not found"}), 404
-        
+
     project.status = "Running" if project.status == "Paused" else "Paused"
     use_case.update_project(project)
-    
+
     return jsonify({"id": project_id, "status": project.status})
 
 @projects_bp.route("/<project_id>/cameras", methods=["GET"])

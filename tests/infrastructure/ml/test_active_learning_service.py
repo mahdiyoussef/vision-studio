@@ -1,11 +1,12 @@
-import pytest
-import numpy as np
 from unittest.mock import patch
-from pathlib import Path
 
-from vision_studio.infrastructure.ml.active_learning_service import ActiveLearningService
-from vision_studio.domain.entities.detection import Detection, BoundingBox
+import numpy as np
+
+from vision_studio.domain.entities.detection import BoundingBox, Detection
 from vision_studio.domain.value_objects.class_label import ClassLabel
+from vision_studio.infrastructure.ml.active_learning_service import (
+    ActiveLearningService,
+)
 
 
 def test_active_learning_service_init_creates_directory(tmp_path):

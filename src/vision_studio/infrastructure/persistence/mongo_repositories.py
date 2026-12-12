@@ -1,22 +1,23 @@
 from typing import List, Optional
-import pymongo
+
 from pymongo import MongoClient
 
-from vision_studio.domain.entities.project import Project
-from vision_studio.domain.entities.domain_config import DomainConfig
 from vision_studio.domain.entities.detection import Detection
-from vision_studio.domain.entities.measurement import Measurement
+from vision_studio.domain.entities.domain_config import DomainConfig
 from vision_studio.domain.entities.inspection_session import InspectionSession
+from vision_studio.domain.entities.measurement import Measurement
+from vision_studio.domain.entities.project import Project
 from vision_studio.domain.ports.repositories import (
-    IProjectRepository,
     IDetectionRepository,
     IMeasurementRepository,
-    ISessionRepository
+    IProjectRepository,
+    ISessionRepository,
 )
+
 
 class MongoProjectRepository(IProjectRepository):
 
-    _mock_db = {}
+    _mock_db: dict[str, Project] = {}
     _is_mock = False
 
     def __init__(self, db=None, connection_string: Optional[str] = None, db_name: str = "vision_studio"):
@@ -28,7 +29,7 @@ class MongoProjectRepository(IProjectRepository):
             self.client = MongoClient(conn, serverSelectionTimeoutMS=100)
             self.db = self.client[db_name]
         self.collection = self.db["projects"]
-        
+
         # Fast fail check
         try:
             if self.client:
@@ -37,8 +38,8 @@ class MongoProjectRepository(IProjectRepository):
             MongoProjectRepository._is_mock = True
             if not MongoProjectRepository._mock_db:
                 # Seed starters
-                from vision_studio.domain.entities.project import Project
                 from vision_studio.domain.entities.domain_config import DomainConfig
+                from vision_studio.domain.entities.project import Project
                 demo_1 = Project(id="proj_stator_01", name="Stator Motor Pin Inspection", description="Automated pin height and concentricity metrology", domain_config=DomainConfig(domain_name="stator", model_type="yolo"))
                 demo_2 = Project(id="proj_chignon_02", name="Chignon Defect Metrology", description="Winding scratch and defect identification pipeline", domain_config=DomainConfig(domain_name="chignon", model_type="yolo"))
                 demo_3 = Project(id="proj_cable_03", name="Cable Harness Color Validation", description="Pin sequence and insulation color validation", domain_config=DomainConfig(domain_name="cable", model_type="yolo"))
@@ -95,7 +96,7 @@ class MongoProjectRepository(IProjectRepository):
                 projects.append(Project(id=doc["id"], name=doc["name"], description=doc.get("description", ""), domain_config=cfg, status=doc.get("status", "Paused")))
         except Exception:
             pass
-            
+
         if not projects:
             demo_1 = Project(id="proj_stator_01", name="Stator Motor Pin Inspection", description="Automated pin height and concentricity metrology", domain_config=DomainConfig(domain_name="stator", model_type="yolo"))
             demo_2 = Project(id="proj_chignon_02", name="Chignon Defect Metrology", description="Winding scratch and defect identification pipeline", domain_config=DomainConfig(domain_name="chignon", model_type="yolo"))
@@ -103,7 +104,7 @@ class MongoProjectRepository(IProjectRepository):
             projects = [demo_1, demo_2, demo_3]
             for p in projects:
                 self.save(p)
-                
+
         return projects
 
     def delete(self, project_id: str) -> None:

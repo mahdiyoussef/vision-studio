@@ -1,24 +1,27 @@
-import os
-import shutil
-import random
 import csv
-from typing import Dict, Any, Tuple
-from vision_studio.domain.ports.dataset_port import DatasetTransformerInterface, DatasetProviderInterface
+import os
+from typing import Any, Dict
+
+from vision_studio.domain.ports.dataset_port import (
+    DatasetProviderInterface,
+    DatasetTransformerInterface,
+)
+
 
 class DatasetUseCases:
     def __init__(self, provider: DatasetProviderInterface, transformer: DatasetTransformerInterface):
         self.provider = provider
         self.transformer = transformer
-        
+
     def ingest_dataset(self, identifier: str, dest_path: str, credentials: Dict[str, str]) -> Dict[str, Any]:
         success = self.provider.download_dataset(identifier, dest_path, credentials)
         if not success:
             raise ValueError(f"Could not download dataset {identifier}")
-            
+
         files = self.provider.list_files(dest_path)
-        
+
         # Determine schema (find a CSV for bounding boxes, etc.)
-        schema = {"files": files, "columns": []}
+        schema: dict[str, Any] = {"files": files, "columns": []}
         for f in files:
             if f.endswith('.csv'):
                 try:

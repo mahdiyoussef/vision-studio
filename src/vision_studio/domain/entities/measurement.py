@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from typing import Optional
+
 from vision_studio.domain.value_objects.tolerance import ToleranceBand
+
 
 @dataclass
 class Measurement:

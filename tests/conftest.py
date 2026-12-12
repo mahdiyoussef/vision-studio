@@ -1,22 +1,23 @@
-from vision_studio.domain.value_objects.class_label import ClassLabel
 import sys
+import uuid
+from datetime import datetime
 from unittest.mock import MagicMock
 
-# Mock heavy/external dependencies for unit test collection
+import pytest
+
+from vision_studio.domain.entities.detection import BoundingBox, Detection
+from vision_studio.domain.entities.project import DomainConfig, Project
+from vision_studio.domain.value_objects.class_label import ClassLabel
+from vision_studio.domain.value_objects.tolerance import ToleranceBand
+
+# Mock heavy/external dependencies before importing test modules.
 sys.modules['cv2'] = MagicMock()
 sys.modules['ultralytics'] = MagicMock()
 sys.modules['azure'] = MagicMock()
 sys.modules['azure.storage'] = MagicMock()
 sys.modules['azure.storage.blob'] = MagicMock()
 sys.modules['pandas'] = MagicMock()
-
-import pytest
-from datetime import datetime
-import uuid
-
-from vision_studio.domain.entities.project import Project, DomainConfig
-from vision_studio.domain.value_objects.tolerance import ToleranceBand
-from vision_studio.domain.entities.detection import Detection, BoundingBox
+sys.modules['torch'] = MagicMock()
 
 @pytest.fixture
 def dummy_domain_config():
@@ -46,10 +47,9 @@ def dummy_detection():
         id=str(uuid.uuid4()),
         session_id=str(uuid.uuid4()),
         class_label=ClassLabel(class_id=0, name="stator"),
-        
+
         confidence=0.99,
         bounding_box=BoundingBox(0, 0, 50, 50),
         contour=None,
         timestamp=datetime.utcnow()
     )
-sys.modules['torch'] = MagicMock()

@@ -1,9 +1,7 @@
 name: Build and Deploy to Azure AKS (Helm)
 
 on:
-  push:
-    branches:
-      - main
+  workflow_dispatch:
 
 env:
   ACR_NAME: acrvisionstudiodev
@@ -13,6 +11,8 @@ env:
 
 jobs:
   build-and-push:
+    # Deployment is paused. The dependent staging job is skipped with this job.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

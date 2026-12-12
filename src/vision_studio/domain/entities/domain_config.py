@@ -1,7 +1,9 @@
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Any, Dict, List, Optional
+
 from vision_studio.domain.value_objects.tolerance import ToleranceBand
+
 
 class MeasurementGeometry(Enum):
     CENTROID_DISTANCE = auto()
@@ -58,7 +60,7 @@ class DomainConfig:
     model_weights_path: str = ""
     camera_protocol: str = "uvc"
     camera_connection: str = "0"
-    
+
     class_definitions: List[ClassDefinition] = field(default_factory=list)
     measurement_rules: List[MeasurementRule] = field(default_factory=list)
     expected_counts: Optional[Dict[str, int]] = None

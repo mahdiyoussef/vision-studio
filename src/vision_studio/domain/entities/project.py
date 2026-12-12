@@ -1,8 +1,10 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import List
-from .domain_config import DomainConfig
+
 from .calibration_profile import CalibrationProfile
+from .domain_config import DomainConfig
+
 
 @dataclass
 class Project:

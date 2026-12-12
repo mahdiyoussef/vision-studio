@@ -1,17 +1,23 @@
-from typing import List
-import numpy as np
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any, List
+
+import numpy as np
+
+from vision_studio.domain.entities.detection import Detection
+from vision_studio.domain.ports.model_port import IModelAdapter, ModelInfo
+
+YOLO: Callable[[str], Any] | None
 try:
-    from ultralytics import YOLO
+    from ultralytics import YOLO as YOLOModel
 except ImportError:
     YOLO = None
-
-from vision_studio.domain.ports.model_port import IModelAdapter, ModelInfo
-from vision_studio.domain.entities.detection import Detection
+else:
+    YOLO = YOLOModel
 
 class YOLOAdapter(IModelAdapter):
     """Infrastructure adapter for Ultralytics YOLO models."""
-    
+
     def __init__(self):
         self._model = None
         self._weights_path = None
@@ -28,15 +34,10 @@ class YOLOAdapter(IModelAdapter):
     def predict(self, frame: np.ndarray, conf_threshold: float = 0.25) -> List[Detection]:
         if self._model is None:
             raise RuntimeError("Model is not loaded. Call load() first.")
-            
-        results = self._model.predict(frame, conf=conf_threshold, verbose=False)
-        detections = []
-        
-        # Parse Ultralytics results and map to domain entities (Detection, BoundingBox)
-        # for r in results[0].boxes:
-        #    detections.append(Detection(...))
-            
-        return detections
+
+        self._model.predict(frame, conf=conf_threshold, verbose=False)
+        # Legacy adapter does not yet map Ultralytics results to domain detections.
+        return []
 
     def get_info(self) -> ModelInfo:
         return ModelInfo(

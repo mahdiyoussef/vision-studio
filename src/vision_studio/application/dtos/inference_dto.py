@@ -1,6 +1,7 @@
 from dataclasses import dataclass
-from typing import List, Optional, Any
 from datetime import datetime
+from typing import List, Optional
+
 
 @dataclass
 class DetectionDTO:
@@ -11,6 +12,10 @@ class DetectionDTO:
     bbox_y: float
     bbox_w: float
     bbox_h: float
+
+    @property
+    def xyxy(self) -> tuple[float, float, float, float]:
+        return self.bbox_x, self.bbox_y, self.bbox_x + self.bbox_w, self.bbox_y + self.bbox_h
 
 @dataclass
 class MeasurementDTO:

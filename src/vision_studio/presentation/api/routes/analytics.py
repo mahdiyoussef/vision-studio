@@ -1,7 +1,8 @@
-from flask import Blueprint, jsonify, request
-from vision_studio.presentation.api.auth import require_auth
-from datetime import datetime, timedelta
 import random
+
+from flask import Blueprint, jsonify, request
+
+from vision_studio.presentation.api.auth import require_auth
 
 analytics_bp = Blueprint("analytics", __name__)
 
@@ -11,23 +12,23 @@ def get_analytics():
     project_id = request.args.get("project_id", "default_project")
     # Use project_id as seed for deterministic mock data
     random.seed(project_id)
-    
+
     total_inferences = random.randint(50000, 200000)
     low_confidence_count = random.randint(500, 2000)
     avg_confidence = round(random.uniform(88.0, 96.0), 1)
-    
+
     daily_inferences = [random.randint(5000, 25000) for _ in range(7)]
-    
+
     class_distribution = [
         {"name": "Person", "count": random.randint(10000, 20000), "percent": 45, "color": "bg-emerald-500"},
         {"name": "Car", "count": random.randint(5000, 12000), "percent": 26, "color": "bg-blue-500"},
         {"name": "Bicycle", "count": random.randint(2000, 8000), "percent": 18, "color": "bg-indigo-500"},
         {"name": "Motorcycle", "count": random.randint(500, 3000), "percent": 11, "color": "bg-purple-500"}
     ]
-    
+
     # reset seed
     random.seed()
-    
+
     return jsonify({
         "kpi": {
             "total_inferences": total_inferences,

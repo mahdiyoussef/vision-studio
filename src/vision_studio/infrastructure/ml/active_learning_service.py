@@ -1,10 +1,11 @@
+import logging
 import os
 import uuid
-import logging
-from typing import Optional
 from pathlib import Path
-import numpy as np
+from typing import Optional
+
 import cv2
+import numpy as np
 
 logger = logging.getLogger(__name__)
 
@@ -22,16 +23,16 @@ class ActiveLearningService:
 
     def collect_if_uncertain(self, frame: np.ndarray, detections: list, threshold: float = 0.6) -> None:
         """
-        If any detection has a confidence lower than the threshold, 
+        If any detection has a confidence lower than the threshold,
         save the image to the cloud for manual review and retraining.
         """
         is_uncertain = any(d.confidence < threshold for d in detections)
         if not is_uncertain:
             return
-            
+
         filename = f"review_{uuid.uuid4().hex}.jpg"
         target_path = self.queue_dir / filename
-        
+
         try:
             cv2.imwrite(str(target_path), frame)
             logger.info(f"Active Learning: Saved {filename} to local queue due to low confidence.")

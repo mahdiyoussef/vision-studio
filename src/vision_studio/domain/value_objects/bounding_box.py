@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 
+
 @dataclass(frozen=True)
 class BoundingBox:
     """Represents an immutable axis-aligned bounding box."""

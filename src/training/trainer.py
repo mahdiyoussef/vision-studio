@@ -1,6 +1,7 @@
-import yaml
 import logging
 from pathlib import Path
+
+import yaml
 
 from vision_studio.application.services.plugin_manager import PluginManager
 
@@ -14,12 +15,13 @@ class VisionStudioTrainer:
     def __init__(self, domain_name: str, dataset_path: str, plugins_dir: str = "plugins"):
         self.plugin_manager = PluginManager(plugins_dir=plugins_dir)
         self.plugin_manager.discover_and_load()
-        self.domain_config = self.plugin_manager.get_config(domain_name)
+        domain_config = self.plugin_manager.get_config(domain_name)
         self.dataset_path = Path(dataset_path)
-        
-        if not self.domain_config:
+
+        if not domain_config:
             raise ValueError(f"Domain {domain_name} not found in plugins.")
-            
+        self.domain_config = domain_config
+
     def prepare_dataset_config(self, output_path: str = "data.yaml") -> None:
         """
         Generates the standard dataset configuration file (e.g. YOLO format)
@@ -29,7 +31,7 @@ class VisionStudioTrainer:
         names_dict = {}
         for cls in self.domain_config.class_definitions:
             names_dict[cls.class_id] = cls.name
-            
+
         data = {
             "path": str(self.dataset_path.absolute()),
             "train": "images/train",
@@ -37,18 +39,18 @@ class VisionStudioTrainer:
             "test": "images/test",
             "names": names_dict
         }
-        
+
         with open(output_path, 'w') as f:
             yaml.dump(data, f, default_flow_style=False)
-            
+
         logger.info(f"Generated dynamic dataset config at {output_path} with {len(names_dict)} classes.")
-        
+
     def train(self, epochs: int = 100):
         """
         Invokes the underlying ML framework (YOLO, UNet) based on the domain config.
         """
         self.prepare_dataset_config()
-        
+
         if self.domain_config.model_type == "yolo":
             logger.info("Initializing YOLO training pipeline...")
             # e.g., from ultralytics import YOLO
@@ -69,6 +71,6 @@ if __name__ == "__main__":
     parser.add_argument("--dataset", required=True, help="Path to the dataset directory")
     parser.add_argument("--epochs", type=int, default=10, help="Number of training epochs")
     args = parser.parse_args()
-    
+
     trainer = VisionStudioTrainer(domain_name=args.domain, dataset_path=args.dataset)
     trainer.train(epochs=args.epochs)

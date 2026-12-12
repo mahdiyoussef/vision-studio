@@ -1,8 +1,14 @@
+import logging
+from typing import Optional
+
 import cv2
 import numpy as np
-from typing import Optional
-from vision_studio.domain.ports.camera_port import ICameraAdapter, CameraConfig, CameraProperties
-import logging
+
+from vision_studio.domain.ports.camera_port import (
+    CameraConfig,
+    CameraProperties,
+    ICameraAdapter,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +24,7 @@ class UVCAdapter(ICameraAdapter):
         except ValueError:
             logger.error(f"UVCAdapter requires an integer connection_string, got: {config.connection_string}")
             raise ValueError(f"Invalid UVC device index: {config.connection_string}")
-            
+
         self._cap = cv2.VideoCapture(device_id)
         if not self._cap.isOpened():
             raise RuntimeError(f"Failed to open UVC camera at index {device_id}")
@@ -44,7 +50,7 @@ class UVCAdapter(ICameraAdapter):
     def get_properties(self) -> CameraProperties:
         if not self.is_open():
             return CameraProperties("UVC Camera (Closed)", "UVC", 0, 0, 0.0)
-            
+
         width = int(self._cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         height = int(self._cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         fps = self._cap.get(cv2.CAP_PROP_FPS)

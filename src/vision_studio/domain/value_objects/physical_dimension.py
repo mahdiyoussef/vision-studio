@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 
+
 @dataclass(frozen=True)
 class PhysicalDimension:
     """Represents a physical measurement with units."""

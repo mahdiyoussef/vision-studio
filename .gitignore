@@ -101,3 +101,4 @@ out/
 test-results/
 playwright-report/
 /target/
+/docs/
