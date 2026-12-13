@@ -37,6 +37,7 @@ frontend/dist-ssr/
 # ---- Agent / IDE artifacts ----
 .gemini/
 .agent/
+.agents/
 .claude/
 .vscode/
 .idea/
@@ -102,3 +103,4 @@ test-results/
 playwright-report/
 /target/
 /docs/
+/design-plans/
