@@ -23,12 +23,12 @@ describe('Frontend API Client Service', () => {
 
     const projects = await api.projects.list();
 
-    expect(mockFetch).toHaveBeenCalledWith('http://localhost:5001/api/v1/auth/login', expect.objectContaining({
+    expect(mockFetch).toHaveBeenCalledWith('/api/v1/auth/login', expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({ username: 'admin', password: 'admin' })
     }));
 
-    expect(mockFetch).toHaveBeenCalledWith('http://localhost:5001/api/v1/projects', expect.objectContaining({
+    expect(mockFetch).toHaveBeenCalledWith('/api/v1/projects', expect.objectContaining({
       headers: expect.objectContaining({
         'Authorization': 'Bearer mock-jwt-token-123'
       })

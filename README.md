@@ -31,6 +31,34 @@ The project is built on **Domain-Driven Design (DDD)** and Clean Architecture.
 - **`src/vision_studio/presentation/`**: Exposes the system via a Flask REST API, WebRTC streaming endpoints, and a JWT authentication layer.
 - **`frontend/`**: A modern React SPA built with Vite, Tailwind CSS v4, and Lucide Icons. It provides an intuitive visual editor for configuring projects, models, and data pipelines.
 
+## Versioned releases
+
+A `vMAJOR.MINOR.PATCH` tag on `main` runs CI, builds and tests the Linux amd64 web stack, and verifies the Linux x64 core Electron build. The release workflow pushes the tested API and web images to Docker Hub and attaches their archives, the desktop build, a Compose file, image digests, and checksums to a draft GitHub Release. The Azure deployment workflow stays paused.
+
+Create the `vision-studio-api` and `vision-studio-web` Docker Hub repositories in your namespace. In **Settings → Secrets and variables → Actions** on GitHub, set the `DOCKERHUB_USERNAME` variable and a push-capable `DOCKERHUB_TOKEN` secret. Then tag a verified commit on `main` and push the tag.
+
+```bash
+git switch main
+git pull --ff-only
+git tag -a v1.1.0 -m "Vision Studio v1.1.0"
+git push origin v1.1.0
+```
+
+Review the draft's assets and publish it from GitHub Releases. Each asset must be under 2 GiB. The container release uses the lightweight API target. The existing edge Docker build includes the camera, cloud, and GPU extras.
+
+### Run a released build
+
+Download `compose.release.yml` from the release. Set the Docker Hub namespace and version from its release manifest. This stack binds its demo web login to local loopback.
+
+```bash
+export DOCKERHUB_USERNAME=your_namespace
+export VISIONSTUDIO_VERSION=v1.1.0
+export VISIONSTUDIO_JWT_SECRET="$(openssl rand -hex 32)"
+docker compose -f compose.release.yml up -d --wait
+```
+
+Open `http://127.0.0.1:8080`. To use the bundled image copies, verify `SHA256SUMS` and load each API and web archive with `docker image load -i <archive.tar.gz>` before starting Compose. Compose pulls MongoDB if its image is absent. To run the desktop build, extract the `visionstudio-*-linux-x64.tar.gz` archive into a new directory and launch the `visionstudio` executable there.
+
 ## Installation & Setup
 
 We recommend using Python 3.11+ and Node.js 20+.

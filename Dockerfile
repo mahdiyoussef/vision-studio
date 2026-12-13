@@ -1,23 +1,35 @@
-FROM python:3.11-slim
+# syntax=docker/dockerfile:1
+FROM python:3.11-slim-bookworm AS runtime-base
 
-WORKDIR /app
-
-# Install system dependencies (for OpenCV, MindVision, etc)
-RUN apt-get update && apt-get install -y \
-    libglib2.0-0 libsm6 libxext6 libxrender-dev libgl1 \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libglib2.0-0 libsm6 libxext6 libxrender1 libgl1 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY pyproject.toml /app/
-# Copy src so pip install . can find the package
-COPY src/ /app/src/
+FROM runtime-base AS python-build
+WORKDIR /build
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:${PATH}"
+COPY pyproject.toml README.md ./
+COPY src/ ./src/
+RUN --mount=type=cache,target=/root/.cache/pip pip install '.[serve]'
 
-RUN pip install --no-cache-dir build && \
-    pip install --no-cache-dir .[cameras,azure,gpu]
+FROM python-build AS edge-build
+RUN --mount=type=cache,target=/root/.cache/pip pip install '.[serve,cameras,azure,gpu]'
 
-ENV PYTHONPATH=/app/src
-ENV FLASK_APP=src/vision_studio/presentation/api/app.py
-ENV FLASK_RUN_HOST=0.0.0.0
-
+FROM runtime-base AS app-runtime
+WORKDIR /app
+RUN useradd --create-home --uid 10001 visionstudio \
+    && install -d -o visionstudio -g visionstudio /app/data
+ENV PATH="/opt/venv/bin:${PATH}" \
+    PYTHONPATH=/app/src \
+    PYTHONUNBUFFERED=1
+USER visionstudio
 EXPOSE 5000
+CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "1", "--threads", "4", "vision_studio.presentation.api.app:create_app()"]
 
-CMD ["flask", "run"]
+FROM app-runtime AS release
+COPY --from=python-build /opt/venv /opt/venv
+
+# Keep the full runtime available to the existing edge Compose build.
+FROM app-runtime AS edge
+COPY --from=edge-build /opt/venv /opt/venv

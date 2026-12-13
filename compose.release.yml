@@ -1,0 +1,44 @@
+services:
+  vision-studio-api:
+    image: ${DOCKERHUB_USERNAME:?Set DOCKERHUB_USERNAME}/vision-studio-api:${VISIONSTUDIO_VERSION:?Set VISIONSTUDIO_VERSION}
+    environment:
+      MONGO_URI: mongodb://mongo:27017/vision_studio
+      JWT_SECRET: ${VISIONSTUDIO_JWT_SECRET:?Set VISIONSTUDIO_JWT_SECRET}
+      ACTIVE_LEARNING_QUEUE_DIR: /app/data/active-learning
+    volumes:
+      - app-data:/app/data
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:5000/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  vision-studio-web:
+    image: ${DOCKERHUB_USERNAME:?Set DOCKERHUB_USERNAME}/vision-studio-web:${VISIONSTUDIO_VERSION:?Set VISIONSTUDIO_VERSION}
+    ports:
+      - "127.0.0.1:${VISIONSTUDIO_WEB_PORT:-8080}:80"
+    depends_on:
+      vision-studio-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  mongo:
+    image: mongo:8.0
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand({ping: 1}).ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  app-data:
+  mongo-data:
