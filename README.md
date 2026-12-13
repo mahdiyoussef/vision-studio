@@ -35,7 +35,7 @@ The project is built on **Domain-Driven Design (DDD)** and Clean Architecture.
 
 To release, update the root `VERSION` file to the next `MAJOR.MINOR.PATCH` version, such as `1.1.1`, and merge the change into `main`. CI runs for every pull request and push to `main`. When a push changes `VERSION` and CI passes, the release workflow builds and tests the Linux amd64 web stack and verifies the Linux x64 core Electron build.
 
-Before the first `VERSION` file or a version bump lands on `main`, create the `vision-studio-api` and `vision-studio-web` Docker Hub repositories in your namespace. In **Settings → Secrets and variables → Actions** on GitHub, set the `DOCKERHUB_USERNAME` repository variable and a push-capable `DOCKERHUB_TOKEN` repository secret.
+Before the first `VERSION` file or a version bump lands on `main`, create the `vision-studio-api` and `vision-studio-web` Docker Hub repositories in your namespace. In **Settings → Secrets and variables → Actions** on GitHub, set `DOCKERHUB_USERNAME` as a repository variable or secret and set a push-capable `DOCKERHUB_TOKEN` as a repository secret.
 
 The workflow creates the Git tag for the tested commit, pushes the API and web images to Docker Hub with that version, and attaches both image archives, the desktop build, the Compose file, image digests, and checksums to a draft GitHub Release. Review the draft's assets and publish it from GitHub Releases. If publication fails, rerun the failed workflow for that commit. Each release asset must be under 2 GiB. The container release uses the lightweight API target. The existing edge Docker build includes the camera, cloud, and GPU extras. Azure deployment stays paused.
 

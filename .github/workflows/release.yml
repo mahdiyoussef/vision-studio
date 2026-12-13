@@ -7,6 +7,8 @@ on:
         required: true
         type: string
     secrets:
+      DOCKERHUB_USERNAME:
+        required: false
       DOCKERHUB_TOKEN:
         required: true
 
@@ -14,7 +16,7 @@ permissions:
   contents: read
 
 env:
-  DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+  DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
   VISIONSTUDIO_VERSION: ${{ inputs.tag }}
 
 jobs:
@@ -25,7 +27,7 @@ jobs:
         shell: bash
         run: |
           if [[ ! "$DOCKERHUB_USERNAME" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
-            echo "::error::Set DOCKERHUB_USERNAME to the Docker Hub image namespace."
+            echo "::error::Set the DOCKERHUB_USERNAME repository variable or secret to the Docker Hub image namespace."
             exit 1
           fi
       - uses: actions/checkout@v7
