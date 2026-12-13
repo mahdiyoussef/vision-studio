@@ -33,18 +33,11 @@ The project is built on **Domain-Driven Design (DDD)** and Clean Architecture.
 
 ## Versioned releases
 
-A `vMAJOR.MINOR.PATCH` tag on `main` runs CI, builds and tests the Linux amd64 web stack, and verifies the Linux x64 core Electron build. The release workflow pushes the tested API and web images to Docker Hub and attaches their archives, the desktop build, a Compose file, image digests, and checksums to a draft GitHub Release. The Azure deployment workflow stays paused.
+To release, update the root `VERSION` file to the next `MAJOR.MINOR.PATCH` version, such as `1.1.1`, and merge the change into `main`. CI runs for every pull request and push to `main`. When a push changes `VERSION` and CI passes, the release workflow builds and tests the Linux amd64 web stack and verifies the Linux x64 core Electron build.
 
-Create the `vision-studio-api` and `vision-studio-web` Docker Hub repositories in your namespace. In **Settings → Secrets and variables → Actions** on GitHub, set the `DOCKERHUB_USERNAME` variable and a push-capable `DOCKERHUB_TOKEN` secret. Then tag a verified commit on `main` and push the tag.
+Before the first `VERSION` file or a version bump lands on `main`, create the `vision-studio-api` and `vision-studio-web` Docker Hub repositories in your namespace. In **Settings → Secrets and variables → Actions** on GitHub, set the `DOCKERHUB_USERNAME` repository variable and a push-capable `DOCKERHUB_TOKEN` repository secret.
 
-```bash
-git switch main
-git pull --ff-only
-git tag -a v1.1.0 -m "Vision Studio v1.1.0"
-git push origin v1.1.0
-```
-
-Review the draft's assets and publish it from GitHub Releases. Each asset must be under 2 GiB. The container release uses the lightweight API target. The existing edge Docker build includes the camera, cloud, and GPU extras.
+The workflow creates the Git tag for the tested commit, pushes the API and web images to Docker Hub with that version, and attaches both image archives, the desktop build, the Compose file, image digests, and checksums to a draft GitHub Release. Review the draft's assets and publish it from GitHub Releases. If publication fails, rerun the failed workflow for that commit. Each release asset must be under 2 GiB. The container release uses the lightweight API target. The existing edge Docker build includes the camera, cloud, and GPU extras. Azure deployment stays paused.
 
 ### Run a released build
 

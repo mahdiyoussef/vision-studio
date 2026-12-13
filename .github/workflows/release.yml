@@ -2,6 +2,10 @@ name: Build release assets
 
 on:
   workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
     secrets:
       DOCKERHUB_TOKEN:
         required: true
@@ -9,48 +13,21 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
-
 env:
   DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
-  VISIONSTUDIO_VERSION: ${{ github.ref_name }}
+  VISIONSTUDIO_VERSION: ${{ inputs.tag }}
 
 jobs:
-  verify-tag:
+  containers:
     runs-on: ubuntu-latest
-    outputs:
-      revision: ${{ steps.validate.outputs.revision }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - id: validate
-        name: Verify release tag and registry namespace
+      - name: Verify Docker Hub namespace
         shell: bash
         run: |
-          version_pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
-          if [[ "$GITHUB_REF_TYPE" != tag || ! "$VISIONSTUDIO_VERSION" =~ $version_pattern ]]; then
-            echo "::error::Use a release tag in the form vMAJOR.MINOR.PATCH."
-            exit 1
-          fi
-          revision="$(git rev-parse HEAD)"
-          if ! git merge-base --is-ancestor "$revision" origin/main; then
-            echo "::error::The release commit must be on main."
-            exit 1
-          fi
           if [[ ! "$DOCKERHUB_USERNAME" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
             echo "::error::Set DOCKERHUB_USERNAME to the Docker Hub image namespace."
             exit 1
           fi
-          echo "revision=$revision" >> "$GITHUB_OUTPUT"
-
-  containers:
-    needs: verify-tag
-    runs-on: ubuntu-latest
-    steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -70,7 +47,7 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: ${{ env.DOCKERHUB_USERNAME }}/vision-studio-api:${{ env.VISIONSTUDIO_VERSION }}
-          labels: org.opencontainers.image.revision=${{ needs.verify-tag.outputs.revision }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=release-api
           cache-to: type=gha,scope=release-api,mode=max,ignore-error=true
       - name: Build the web release image
@@ -80,7 +57,7 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: ${{ env.DOCKERHUB_USERNAME }}/vision-studio-web:${{ env.VISIONSTUDIO_VERSION }}
-          labels: org.opencontainers.image.revision=${{ needs.verify-tag.outputs.revision }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=release-web
           cache-to: type=gha,scope=release-web,mode=max,ignore-error=true
 
@@ -123,7 +100,6 @@ jobs:
           retention-days: 7
 
   desktop-linux:
-    needs: verify-tag
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -167,16 +143,20 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: [verify-tag, containers, desktop-linux]
+    needs: [containers, desktop-linux]
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-${{ inputs.tag }}
+      cancel-in-progress: false
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      RELEASE_COMMIT: ${{ needs.verify-tag.outputs.revision }}
+      RELEASE_COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
@@ -195,8 +175,10 @@ jobs:
               exit 1
             fi
           done
-          if draft="$(gh release view "$VISIONSTUDIO_VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" && [[ "$draft" != true ]]; then
-            echo "::error::This version already has a published GitHub Release. Create a new version tag."
+          published="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$VISIONSTUDIO_VERSION\" and .draft == false) | .tag_name")"
+          if [[ -n "$published" ]]; then
+            echo "::error::This version already has a published GitHub Release. Bump VERSION."
             exit 1
           fi
 
@@ -204,6 +186,19 @@ jobs:
         with:
           username: ${{ env.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Reserve the version tag for the tested commit
+        shell: bash
+        run: |
+          ref="refs/tags/$VISIONSTUDIO_VERSION"
+          if tagged_commit="$(git rev-parse --verify "$ref^{commit}" 2>/dev/null)"; then
+            if [[ "$tagged_commit" != "$RELEASE_COMMIT" ]]; then
+              echo "::error::$VISIONSTUDIO_VERSION already points to another commit. Bump VERSION."
+              exit 1
+            fi
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              --raw-field "ref=$ref" --raw-field "sha=$RELEASE_COMMIT" --silent
+          fi
       - name: Publish the tested images and record their digests
         shell: bash
         run: |
