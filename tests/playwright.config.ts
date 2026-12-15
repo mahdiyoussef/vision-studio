@@ -19,7 +19,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: 'PYTHONPATH=. .venv/bin/python3 -m uvicorn services.api.main:app --port 8000',
+      command: 'PYTHONPATH=. .venv/bin/python3 -m uvicorn apps.backend.src.main:app --port 8000',
       port: 8000,
       reuseExistingServer: !process.env.CI,
       timeout: 15000,

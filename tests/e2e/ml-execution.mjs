@@ -23,7 +23,7 @@ try {
   await renderer.listen();
   const frontend = `http://127.0.0.1:${renderer.httpServer.address().port}`;
   backend = spawn(process.env.VISIONSTUDIO_PYTHON ?? join(root, '.venv/bin/python'), [
-    '-m', 'uvicorn', 'services.api.main:app', '--host', '127.0.0.1', '--port', '0',
+    '-m', 'uvicorn', 'apps.backend.src.main:app', '--host', '127.0.0.1', '--port', '0',
   ], {
     cwd: workspace,
     env: {

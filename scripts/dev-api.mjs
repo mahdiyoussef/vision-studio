@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { python, root } from './python.mjs';
 
-const child = spawn(python, ['-m', 'uvicorn', 'services.api.main:app', '--reload', '--port', '8000'], {
+const child = spawn(python, ['-m', 'uvicorn', 'apps.backend.src.main:app', '--reload', '--port', '8000'], {
   cwd: root, stdio: 'inherit',
 });
 child.on('error', (error) => { console.error(error.message); process.exitCode = 1; });

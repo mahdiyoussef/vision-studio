@@ -1,6 +1,6 @@
 # Vision Studio
 
-Vision Studio is a web workspace for medical, satellite, and general imagery. The single React frontend in `apps/frontend` is backed by the FastAPI implementation in `services/api` and a local SQLite catalog.
+Vision Studio is a web workspace for medical, satellite, and general imagery. The single React frontend in `apps/frontend` is backed by the FastAPI implementation in `apps/backend` and a local SQLite catalog.
 
 - **Data and labeling** covers imports, annotation, dataset preparation, and review.
 - **Models** covers training runs, saved experiments, benchmarking, and image inference.
@@ -33,7 +33,7 @@ Use Python 3.12 and Node.js 24.
 
 ```bash
 python3.12 -m venv .venv
-.venv/bin/python -m pip install -r services/api/requirements-studio.txt
+.venv/bin/python -m pip install -r apps/backend/requirements-studio.txt
 npm ci
 ```
 
@@ -50,7 +50,7 @@ The browser uses the same-origin `/api` proxy. Existing MongoDB records require 
 ```bash
 npm run lint:frontend
 npm run test:frontend
-.venv/bin/python -m pip install -r services/api/requirements.txt
+.venv/bin/python -m pip install -r apps/backend/requirements.txt
 npm run test:backend
 ```
 

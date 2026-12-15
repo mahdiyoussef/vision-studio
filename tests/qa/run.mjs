@@ -22,7 +22,7 @@ function run(command, args, extraEnv) {
 
 try {
   if (await run('npm', ['run', 'build:frontend'])) throw new Error('Renderer build failed.');
-  api = spawn(python, ['-m', 'uvicorn', 'services.api.main:app', '--host', '127.0.0.1', '--port', '0'], {
+  api = spawn(python, ['-m', 'uvicorn', 'apps.backend.src.main:app', '--host', '127.0.0.1', '--port', '0'], {
     cwd: workspace,
     env: {
       ...process.env, PYTHONPATH: root, DATABASE_URL: `sqlite+aiosqlite:///${database}`,

@@ -68,9 +68,9 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: |
-            services/api/requirements.txt
-            services/api/requirements-studio.txt
-      - run: python -m pip install -r services/api/requirements.txt -r services/api/requirements-studio.txt
+            apps/backend/requirements.txt
+            apps/backend/requirements-studio.txt
+      - run: python -m pip install -r apps/backend/requirements.txt -r apps/backend/requirements-studio.txt
       - name: Test the Studio API with a disposable catalog
         run: |
           qa_dir="$(mktemp -d)"
@@ -78,7 +78,7 @@ jobs:
           cd "$qa_dir"
           NO_ALBUMENTATIONS_UPDATE=1 PYTHONPATH="$GITHUB_WORKSPACE" \
             DATABASE_URL="sqlite+aiosqlite:///$qa_dir/catalog.db" \
-            python -m pytest -q "$GITHUB_WORKSPACE/services/api/tests"
+            python -m pytest -q "$GITHUB_WORKSPACE/apps/backend/tests"
 
   test:
     runs-on: ubuntu-latest
