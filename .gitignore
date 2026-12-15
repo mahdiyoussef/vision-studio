@@ -28,8 +28,8 @@ node_modules/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-frontend/dist/
-frontend/dist-ssr/
+apps/frontend/dist/
+apps/frontend/dist-ssr/
 .env
 .env.*.local
 .env.local
