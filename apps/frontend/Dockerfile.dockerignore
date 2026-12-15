@@ -1,0 +1,12 @@
+*
+!package.json
+!package-lock.json
+!apps/
+!apps/frontend/
+!apps/frontend/**
+!packages/
+!packages/shared-types/
+!packages/shared-types/**
+**/node_modules/
+**/dist/
+docs/

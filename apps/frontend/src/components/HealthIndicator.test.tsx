@@ -3,18 +3,18 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { HealthIndicator } from './HealthIndicator';
 
 describe('HealthIndicator', () => {
-  const originalFetch = global.fetch;
+  const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
     vi.restoreAllMocks();
   });
 
   afterEach(() => {
-    global.fetch = originalFetch;
+    globalThis.fetch = originalFetch;
   });
 
   it('test_health_indicator_shows_connected_when_api_returns_200', async () => {
-    global.fetch = vi.fn().mockResolvedValue({
+    globalThis.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
         status: 'ok',
@@ -33,12 +33,13 @@ describe('HealthIndicator', () => {
   });
 
   it('test_health_indicator_shows_disconnected_when_api_unreachable', async () => {
-    global.fetch = vi.fn().mockRejectedValue(new Error('Network error'));
+    globalThis.fetch = vi.fn().mockRejectedValue(new Error('Network error'));
 
     render(<HealthIndicator apiBaseUrl="http://127.0.0.1:8000" pollIntervalMs={10000} />);
 
     await waitFor(() => {
       expect(screen.getByTestId('status-text')).toHaveTextContent('Backend: Disconnected');
     });
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   });
 });

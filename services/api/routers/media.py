@@ -710,13 +710,16 @@ async def predict_sam_mask(
     if not media:
         raise HTTPException(status_code=404, detail="Media asset not found")
 
-    result = predict_sam(
-        image_path=media.file_path,
-        points=body.points,
-        labels=body.labels,
-        box_hint=body.box_hint,
-        tolerance=body.tolerance,
-    )
+    try:
+        result = predict_sam(
+            image_path=media.file_path,
+            points=body.points,
+            labels=body.labels,
+            box_hint=body.box_hint,
+            tolerance=body.tolerance,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return SamPredictResponse(**result)
 
 
@@ -744,11 +747,6 @@ async def propagate_video_annotations(
         for a in all_annots
         if a.annotation_type in OBJECT_SHAPES and (not body.annotation_ids or a.id in body.annotation_ids)
     ]
-    if not source_annots:
-        source_annots = [
-            {"id": str(uuid.uuid4()), "bbox": {"x": 50.0, "y": 50.0, "w": 80.0, "h": 80.0}, "project_class_id": "c1"}
-        ]
-
     tracker = VideoTrackingService(tracker_type=body.tracker)
     propagated = tracker.propagate_boxes(
         start_frame=body.start_frame,

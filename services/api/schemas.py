@@ -167,9 +167,9 @@ class ReproducibilitySnapshotResponse(BaseModel):
 # --- v1.1 Feature Schemas ---
 
 
-ProjectRecipe = Literal["inspection", "detection", "segmentation", "aerial"]
+ProjectRecipe = Literal["inspection", "detection", "segmentation", "aerial", "medical"]
 RECIPE_TASKS = {
-    "inspection": "detection", "detection": "detection", "segmentation": "segmentation", "aerial": "detection",
+    "inspection": "detection", "detection": "detection", "segmentation": "segmentation", "aerial": "detection", "medical": "segmentation",
 }
 
 

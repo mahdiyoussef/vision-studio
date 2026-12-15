@@ -169,12 +169,14 @@ async def test_durable_hyperparameter_search_persists_across_calls(
     assert resp.status_code == 201
     created = resp.json()
     search_id = created["search_id"]
-    assert created["completed_trials"] == 1
+    assert created["completed_trials"] == 0
+    assert created["best_value"] is None
     assert created["total_trials"] == 3
     assert created["status"] == "running"
 
-    # Record two more trials directly via service (simulating worker resumption)
+    # Record completed trials through the same service the worker uses.
     svc = LocalHyperparameterSearchService()
+    await svc.record_trial(db_session, search_id, {"lr0": 0.001, "batch": 8}, metric_value=0.68, epoch=5)
     t2 = await svc.record_trial(db_session, search_id, {"lr0": 0.005, "batch": 16}, metric_value=0.81, epoch=5)
     t3 = await svc.record_trial(db_session, search_id, {"lr0": 0.003, "batch": 8}, metric_value=0.77, epoch=5)
     assert t2["trial_id"] == 2

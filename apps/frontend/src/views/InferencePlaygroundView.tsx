@@ -185,8 +185,8 @@ function InferenceProject({ projectId }: { projectId: string }) {
           </Button>}
         </div>
       ) : (
-        <section className="panel space-y-3" aria-label="Image inspection">
-          <h2 className="panel-title">Image inspection</h2>
+        <section className="panel space-y-3" aria-label="Image analysis">
+          <h2 className="panel-title">Image analysis</h2>
           {selected ? (
             <div className="inference-frame canvas-well">
               <PredictionOverlay key={selected.id} source={getMediaFileUrl(selected.id)}

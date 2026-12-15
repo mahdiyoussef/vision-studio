@@ -40,17 +40,10 @@ export function formatLabelingChord(chord: string) {
   return chord.replace('mod', 'Ctrl/Cmd').replace('shift', 'Shift').replace(/([a-z])$/i, (key) => key.toUpperCase()).split('+').join(' + ');
 }
 
-type ShortcutWindow = Window & { electronAPI?: {
-  sameOriginApi?: boolean;
-  readLabelingShortcuts: () => Promise<string | null>;
-  writeLabelingShortcuts: (value: string) => Promise<void>;
-} };
-
 const storageKey = 'visionstudio.labeling-shortcuts.v1';
 
 export async function readLabelingShortcuts(): Promise<LabelingShortcuts> {
-  const desktop = (window as ShortcutWindow).electronAPI;
-  const value = desktop?.sameOriginApi ? await desktop.readLabelingShortcuts() : window.localStorage.getItem(storageKey);
+  const value = window.localStorage.getItem(storageKey);
   if (!value) return { ...defaultLabelingShortcuts };
   const parsed = JSON.parse(value) as LabelingShortcuts;
   if (!parsed || labelingCommandIds.some((id) => typeof parsed[id] !== 'string' || shortcutConflict(parsed, id, parsed[id]))) {
@@ -60,8 +53,5 @@ export async function readLabelingShortcuts(): Promise<LabelingShortcuts> {
 }
 
 export async function writeLabelingShortcuts(shortcuts: LabelingShortcuts): Promise<void> {
-  const desktop = (window as ShortcutWindow).electronAPI;
-  const value = JSON.stringify(shortcuts);
-  if (desktop?.sameOriginApi) await desktop.writeLabelingShortcuts(value);
-  else window.localStorage.setItem(storageKey, value);
+  window.localStorage.setItem(storageKey, JSON.stringify(shortcuts));
 }

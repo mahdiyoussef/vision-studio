@@ -185,7 +185,7 @@ export const CreateProjectWizard: React.FC<CreateProjectWizardProps> = ({
               <Input
                 id="project-description"
                 data-testid="input-project-description"
-                placeholder="e.g. Highway urban driving camera dataset"
+                placeholder="e.g. Satellite tiles of a coastal watershed"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 className="bg-slate-800/60 border-slate-700 text-slate-100"
@@ -196,7 +196,7 @@ export const CreateProjectWizard: React.FC<CreateProjectWizardProps> = ({
 
         {step === 2 && guided && (
           <div className="grid gap-2 max-h-[420px] overflow-y-auto pr-1" role="group" aria-label="Project recipes">
-            {Object.values(projectRecipes).map((recipe) => (
+            {Object.values(projectRecipes).filter((recipe) => recipe.id !== 'inspection').map((recipe) => (
               <button type="button" key={recipe.id} aria-pressed={recipeId === recipe.id}
                 autoFocus={recipe.id === (recipeId ?? 'detection')}
                 className="recipe-choice"

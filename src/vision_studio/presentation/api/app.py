@@ -7,6 +7,7 @@ from typing import Any
 from flask import Flask, jsonify
 from flask_cors import CORS
 from pymongo import MongoClient
+from pymongo.errors import PyMongoError
 
 # Ensure src is on python path
 src_dir = str(Path(__file__).resolve().parent.parent.parent.parent)
@@ -32,15 +33,18 @@ def create_app(config_object=None) -> Flask:
 
     # Initialize DI Container
     container = Container()
+    container.config.model_directory.from_env("VISIONSTUDIO_MODEL_DIR", "data/models")
 
     # Connect to MongoDB
     mongo_uri = os.environ.get("MONGO_URI", "mongodb://localhost:27017")
-    mongo_client: MongoClient[dict[str, Any]] = MongoClient(mongo_uri, serverSelectionTimeoutMS=100)
+    mongo_client: MongoClient[dict[str, Any]] = MongoClient(mongo_uri, serverSelectionTimeoutMS=1500)
     db = mongo_client["vision_studio"]
     container.db.override(db)
 
     container.wire(modules=[
         "vision_studio.presentation.api.routes.inference",
+        "vision_studio.presentation.api.routes.analytics",
+        "vision_studio.presentation.api.routes.webrtc",
         "vision_studio.presentation.api.routes.projects",
         "vision_studio.presentation.api.routes.mlops",
         "vision_studio.presentation.api.controllers.dataset_controller",
@@ -82,6 +86,11 @@ def create_app(config_object=None) -> Flask:
     @app.errorhandler(ValueError)
     def handle_value_error(e):
         return jsonify({"error": str(e)}), 400
+
+    @app.errorhandler(PyMongoError)
+    def handle_database_error(e):
+        app.logger.error("MongoDB operation failed", exc_info=e)
+        return jsonify({"error": "Project database is unavailable."}), 503
 
     return app
 

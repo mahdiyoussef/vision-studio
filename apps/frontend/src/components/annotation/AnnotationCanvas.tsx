@@ -39,7 +39,7 @@ function VisiblePath({ points, stroke, closed, fill, id, dashed = false, draft =
   const line = { points, closed, lineCap: 'round' as const, lineJoin: 'round' as const, strokeScaleEnabled: false,
     dash: dashed ? [7, 5] : undefined };
   return <>
-    <Line {...line} stroke="#111110" strokeWidth={width + (draft ? 5 : 7)} listening={false} />
+    <Line {...line} stroke="#0b121e" strokeWidth={width + (draft ? 5 : 7)} listening={false} />
     {!draft && <Line {...line} stroke="#fff8ef" strokeWidth={width + 4} listening={false} />}
     <Line {...line} id={id} stroke={draft ? '#fff8ef' : stroke} strokeWidth={width} fill={fill}
       hitStrokeWidth={hitWidth} listening={Boolean(id)} />
@@ -47,7 +47,7 @@ function VisiblePath({ points, stroke, closed, fill, id, dashed = false, draft =
 }
 
 function DraftVertex({ point: [x, y], scale, closes }: { point: Point; scale: number; closes?: boolean }) {
-  return <Circle x={x} y={y} radius={(closes ? 6 : 4) / scale} stroke="#111110"
+  return <Circle x={x} y={y} radius={(closes ? 6 : 4) / scale} stroke="#0b121e"
     strokeWidth={2.5} strokeScaleEnabled={false} fill={closes ? '#a2c5a9' : '#fff8ef'} listening={false} />;
 }
 
@@ -94,7 +94,7 @@ export function AnnotationCanvas({
   const lineStart = activeTool === 'line' ? points[0] : undefined;
   const pending = points.length > 0 || scratch !== null;
   const selected = activeTool === 'select' ? annotations.find(({ id }) => id === selectedId) : undefined;
-  const stroke = (label: string) => classes.find(({ id }) => id === label)?.color ?? '#efb46c';
+  const stroke = (label: string) => classes.find(({ id }) => id === label)?.color ?? '#9fbaff';
   const geometry = scratch && shapeGeometry(scratch.shape, scratch.points, image ?? undefined);
   const visibleAnnotations = annotations.map((annotation) => scratch?.id === annotation.id && geometry
     ? { ...annotation, ...geometry } : annotation);
@@ -370,7 +370,7 @@ export function AnnotationCanvas({
                   stroke={stroke(annotation.project_class_id)} scale={scale} selected={annotation.id === (visibleSelection?.id ?? keyboardOverlay?.editingId)} />)}
                 {visibleSelection && !disabled && annotationPoints(visibleSelection).map(([x, y], index) => (
                   <Circle key={index} id={String(index)} name="vertex" x={x} y={y} radius={5 / scale}
-                    fill={index === selectedVertex ? '#efb46c' : '#21180e'} stroke="#efb46c" strokeScaleEnabled={false} />
+                    fill={index === selectedVertex ? '#9fbaff' : '#122347'} stroke="#9fbaff" strokeScaleEnabled={false} />
                 ))}
                 {geometry && scratch && !scratch.id && <ShapeMark annotation={{ ...geometry, annotation_type: scratch.shape }}
                   stroke={stroke(activeClassId)} scale={scale} draft />}

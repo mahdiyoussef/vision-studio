@@ -1,33 +1,29 @@
 import { Project, ProjectCreate, ProjectUpdate } from '@vision-studio/shared-types';
 
-import { apiFetch, readApiJson } from './apiClient';
+import { apiFetch, apiJson } from './apiClient';
 
 export async function fetchProjects(): Promise<Project[]> {
-  const response = await apiFetch(`/projects`);
-  return readApiJson(response);
+  return apiJson('/projects');
 }
 
 export async function createProject(data: ProjectCreate): Promise<Project> {
-  const response = await apiFetch(`/projects`, {
+  return apiJson('/projects', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   });
-  return readApiJson(response);
 }
 
 export async function getProject(id: string): Promise<Project> {
-  const response = await apiFetch(`/projects/${id}`);
-  return readApiJson(response);
+  return apiJson(`/projects/${id}`);
 }
 
 export async function updateProject(id: string, data: ProjectUpdate): Promise<Project> {
-  const response = await apiFetch(`/projects/${id}`, {
+  return apiJson(`/projects/${id}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   });
-  return readApiJson(response);
 }
 
 export async function deleteProject(id: string): Promise<void> {
@@ -50,10 +46,9 @@ async function classRequest<T>(
   projectId: string, classId: string, action: string, method: 'POST' | 'PATCH', body: object,
 ): Promise<T> {
   const path = `/projects/${encodeURIComponent(projectId)}/classes/${encodeURIComponent(classId)}${action}`;
-  const response = await apiFetch(path, {
+  return apiJson(path, {
     method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
-  return readApiJson(response);
 }
 
 export function renameProjectClass(projectId: string, classId: string, name: string) {

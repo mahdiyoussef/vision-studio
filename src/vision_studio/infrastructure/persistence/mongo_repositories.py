@@ -1,9 +1,15 @@
+from datetime import datetime
 from typing import List, Optional
 
 from pymongo import MongoClient
 
 from vision_studio.domain.entities.detection import Detection
-from vision_studio.domain.entities.domain_config import DomainConfig
+from vision_studio.domain.entities.domain_config import (
+    DomainConfig,
+    FilterStep,
+    MeasurementGeometry,
+    MeasurementRule,
+)
 from vision_studio.domain.entities.inspection_session import InspectionSession
 from vision_studio.domain.entities.measurement import Measurement
 from vision_studio.domain.entities.project import Project
@@ -13,108 +19,76 @@ from vision_studio.domain.ports.repositories import (
     IProjectRepository,
     ISessionRepository,
 )
+from vision_studio.domain.value_objects.tolerance import ToleranceBand
 
 
 class MongoProjectRepository(IProjectRepository):
 
-    _mock_db: dict[str, Project] = {}
-    _is_mock = False
-
     def __init__(self, db=None, connection_string: Optional[str] = None, db_name: str = "vision_studio"):
-        if db is not None:
-            self.db = db
-            self.client = getattr(db, "client", None)
-        else:
-            conn = connection_string or "mongodb://localhost:27017"
-            self.client = MongoClient(conn, serverSelectionTimeoutMS=100)
-            self.db = self.client[db_name]
+        self.db = db if db is not None else MongoClient(
+            connection_string or "mongodb://localhost:27017", serverSelectionTimeoutMS=1500
+        )[db_name]
         self.collection = self.db["projects"]
 
-        # Fast fail check
-        try:
-            if self.client:
-                self.client.server_info()
-        except Exception:
-            MongoProjectRepository._is_mock = True
-            if not MongoProjectRepository._mock_db:
-                # Seed starters
-                from vision_studio.domain.entities.domain_config import DomainConfig
-                from vision_studio.domain.entities.project import Project
-                demo_1 = Project(id="proj_stator_01", name="Stator Motor Pin Inspection", description="Automated pin height and concentricity metrology", domain_config=DomainConfig(domain_name="stator", model_type="yolo"))
-                demo_2 = Project(id="proj_chignon_02", name="Chignon Defect Metrology", description="Winding scratch and defect identification pipeline", domain_config=DomainConfig(domain_name="chignon", model_type="yolo"))
-                demo_3 = Project(id="proj_cable_03", name="Cable Harness Color Validation", description="Pin sequence and insulation color validation", domain_config=DomainConfig(domain_name="cable", model_type="yolo"))
-                MongoProjectRepository._mock_db = {p.id: p for p in [demo_1, demo_2, demo_3]}
-
     def save(self, project: Project) -> None:
-        if MongoProjectRepository._is_mock:
-            MongoProjectRepository._mock_db[project.id] = project
-            return
-        try:
-            doc = {
-                "id": project.id,
-                "name": project.name,
-                "description": project.description,
-                "status": getattr(project, "status", "Paused"),
-                "domain_config": {
-                    "domain_name": getattr(project.domain_config, "domain_name", "custom"),
-                    "model_type": getattr(project.domain_config, "model_type", "yolo"),
-                    "camera_protocol": getattr(project.domain_config, "camera_protocol", "uvc")
-                },
-                "created_at": project.created_at.isoformat() if hasattr(project, "created_at") else None
-            }
-            self.collection.update_one({"id": project.id}, {"$set": doc}, upsert=True)
-        except Exception:
-            pass
+        config = project.domain_config
+        self.collection.update_one({"id": project.id}, {"$set": {
+            "id": project.id,
+            "name": project.name,
+            "description": project.description,
+            "status": project.status,
+            "created_at": project.created_at.isoformat(),
+            "domain_config": {
+                "domain_name": config.domain_name,
+                "model_type": config.model_type,
+                "model_weights_path": config.model_weights_path,
+                "camera_protocol": config.camera_protocol,
+                "camera_connection": config.camera_connection,
+                "tolerances": {key: {"nominal": band.nominal, "upper": band.upper, "lower": band.lower}
+                               for key, band in config.tolerance_thresholds.items()},
+                "preprocessing_pipeline": [{"filter_name": step.filter_name, "params": step.params}
+                                           for step in config.preprocessing_pipeline],
+                "measurement_rules": [
+                    {"name": rule.name, "source_class": rule.source_class, "target_class": rule.target_class,
+                     "geometry": rule.geometry.name}
+                    for rule in config.measurement_rules
+                ],
+            },
+        }}, upsert=True)
+
+    @staticmethod
+    def _project(doc) -> Project:
+        config = doc.get("domain_config", {})
+        return Project(
+            id=doc["id"], name=doc["name"], description=doc.get("description", ""),
+            status=doc.get("status", "Paused"),
+            inference_settings=doc.get("mlops_settings", {}),
+            created_at=datetime.fromisoformat(doc["created_at"]) if doc.get("created_at") else datetime.utcnow(),
+            domain_config=DomainConfig(
+                domain_name=config.get("domain_name", "custom"), model_type=config.get("model_type", "yolo"),
+                model_weights_path=config.get("model_weights_path", ""),
+                camera_protocol=config.get("camera_protocol", "uvc"), camera_connection=config.get("camera_connection", "0"),
+                tolerance_thresholds={key: ToleranceBand(**band) for key, band in config.get("tolerances", {}).items()},
+                preprocessing_pipeline=[FilterStep(**step) for step in config.get("preprocessing_pipeline", [])],
+                measurement_rules=[
+                    MeasurementRule(name=rule["name"], source_class=rule["source_class"], target_class=rule.get("target_class"),
+                                    geometry=MeasurementGeometry[rule["geometry"]])
+                    for rule in config.get("measurement_rules", [])
+                ],
+            ),
+        )
 
     def get_by_id(self, project_id: str) -> Optional[Project]:
-        if MongoProjectRepository._is_mock:
-            return MongoProjectRepository._mock_db.get(project_id)
-        try:
-            doc = self.collection.find_one({"id": project_id})
-            if doc:
-                cfg = DomainConfig(
-                    domain_name=doc.get("domain_config", {}).get("domain_name", "custom"),
-                    model_type=doc.get("domain_config", {}).get("model_type", "yolo"),
-                    camera_protocol=doc.get("domain_config", {}).get("camera_protocol", "uvc")
-                )
-                return Project(id=doc["id"], name=doc["name"], description=doc.get("description", ""), domain_config=cfg, status=doc.get("status", "Paused"))
-        except Exception:
-            pass
-        return None
+        doc = self.collection.find_one({"id": project_id})
+        return self._project(doc) if doc else None
 
     def list_all(self) -> List[Project]:
-        if MongoProjectRepository._is_mock:
-            return list(MongoProjectRepository._mock_db.values())
-        projects = []
-        try:
-            for doc in self.collection.find():
-                cfg = DomainConfig(
-                    domain_name=doc.get("domain_config", {}).get("domain_name", "custom"),
-                    model_type=doc.get("domain_config", {}).get("model_type", "yolo"),
-                    camera_protocol=doc.get("domain_config", {}).get("camera_protocol", "uvc")
-                )
-                projects.append(Project(id=doc["id"], name=doc["name"], description=doc.get("description", ""), domain_config=cfg, status=doc.get("status", "Paused")))
-        except Exception:
-            pass
-
-        if not projects:
-            demo_1 = Project(id="proj_stator_01", name="Stator Motor Pin Inspection", description="Automated pin height and concentricity metrology", domain_config=DomainConfig(domain_name="stator", model_type="yolo"))
-            demo_2 = Project(id="proj_chignon_02", name="Chignon Defect Metrology", description="Winding scratch and defect identification pipeline", domain_config=DomainConfig(domain_name="chignon", model_type="yolo"))
-            demo_3 = Project(id="proj_cable_03", name="Cable Harness Color Validation", description="Pin sequence and insulation color validation", domain_config=DomainConfig(domain_name="cable", model_type="yolo"))
-            projects = [demo_1, demo_2, demo_3]
-            for p in projects:
-                self.save(p)
-
-        return projects
+        return [self._project(doc) for doc in self.collection.find()]
 
     def delete(self, project_id: str) -> None:
-        if MongoProjectRepository._is_mock:
-            MongoProjectRepository._mock_db.pop(project_id, None)
-            return
-        try:
-            self.collection.delete_one({"id": project_id})
-        except Exception:
-            pass
+        self.collection.delete_one({"id": project_id})
+        for name in ("inference_observations", "inference_experiments", "sessions"):
+            self.db[name].delete_many({"project_id": project_id})
 
 
 class MongoDetectionRepository(IDetectionRepository):

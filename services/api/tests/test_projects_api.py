@@ -41,6 +41,7 @@ async def test_create_project_then_get_project_returns_matching_schema(client: A
         "name": "Medical Segmentation",
         "task_type": "segmentation",
         "description": "MRI organ segmentation",
+        "recipe_id": "medical",
         "classes": [{"name": "liver", "color": "#3B82F6"}]
     }
     create_res = await client.post("/projects", json=create_payload)
@@ -52,6 +53,7 @@ async def test_create_project_then_get_project_returns_matching_schema(client: A
     data = get_res.json()
     assert data["id"] == proj_id
     assert data["name"] == "Medical Segmentation"
+    assert data["recipe_id"] == "medical"
     assert data["classes"][0]["name"] == "liver"
 
 

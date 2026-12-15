@@ -7,7 +7,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlalchemy import inspect, text
 from services.api.config import settings
 from services.api.database import engine, Base
-from services.api.desktop_catalog import LINT_COLUMNS, TRAINING_JOB_COLUMNS, WORKFLOW_COLUMNS
+from services.api.schema_compat import LINT_COLUMNS, TRAINING_JOB_COLUMNS, WORKFLOW_COLUMNS
 from services.api.errors import RequestErrors, http_exception, validation_exception
 from services.api.services.training_service import training_queue
 from services.api.routers import projects, media, augmentation, training, datasets, registry, auto_label, health, inference, exports, system, cvat, imports

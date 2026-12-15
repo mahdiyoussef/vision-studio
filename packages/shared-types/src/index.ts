@@ -1,5 +1,5 @@
 export type TaskType = 'detection' | 'segmentation' | 'classification' | 'pose' | 'obb';
-export type ProjectRecipeId = 'inspection' | 'detection' | 'segmentation' | 'aerial';
+export type ProjectRecipeId = 'inspection' | 'detection' | 'segmentation' | 'aerial' | 'medical';
 
 export interface HealthResponse {
   status: string;

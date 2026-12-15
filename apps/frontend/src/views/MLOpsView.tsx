@@ -149,7 +149,8 @@ export const MLOpsView: React.FC<{ projectId?: string; onOpenImage?: (mediaId: s
         </div>
         <div className="min-w-0 space-y-4">
           <div className="panel space-y-3">
-            <h2 className="panel-title flex items-center gap-2"><GitCompare size={16} aria-hidden="true" /> Compare runs ({runs.length})</h2>
+            <h2 className="panel-title flex items-center gap-2"><GitCompare size={16} aria-hidden="true" /> Experiments ({runs.length})</h2>
+            {!runs.length && <p className="text-sm text-slate-400">No training experiments saved for this project.</p>}
             <div className="space-y-1 max-h-36 overflow-y-auto">
               {runs.map((r) => (
                 <div key={r.id} className="flex flex-wrap items-center gap-2 text-xs p-1.5 rounded border border-slate-800 bg-slate-950/40">
@@ -158,9 +159,19 @@ export const MLOpsView: React.FC<{ projectId?: string; onOpenImage?: (mediaId: s
                     {r.name}
                   </label>
                   <span className="font-mono text-slate-500">{r.model_variant}</span>
+                  <span className="text-slate-400">{r.status}</span>
                   <span className="ml-auto text-slate-300">{r.execution_mode === 'demo' ? 'Simulated' : r.execution_mode === 'real' ? 'Real run' : 'Unverified'}</span>
-                  {r.execution_mode === 'real' && r.metrics_history.length > 0 &&
-                    <span className="font-mono text-slate-400">mAP50 {r.metrics_history.at(-1)?.map50.toFixed(3)}</span>}
+                  {r.execution_mode === 'real' && r.metrics_history.length > 0 && (
+                    <dl className="flex flex-wrap gap-3 font-mono text-slate-300">
+                      {([
+                        ['mAP50', r.metrics_history.at(-1)?.map50],
+                        ['Precision', r.metrics_history.at(-1)?.precision],
+                        ['Recall', r.metrics_history.at(-1)?.recall],
+                      ] as const).filter(([, value]) => typeof value === 'number' && Number.isFinite(value)).map(([label, value]) => (
+                        <div key={label}><dt className="inline">{label} </dt><dd className="inline">{value?.toFixed(3)}</dd></div>
+                      ))}
+                    </dl>
+                  )}
                   <div className="flex items-center gap-1">
                     <Button
                       size="sm"
@@ -197,7 +208,7 @@ export const MLOpsView: React.FC<{ projectId?: string; onOpenImage?: (mediaId: s
                       return <tr key={k} className={diff ? 'bg-brand-600/10' : ''}><td className="p-1 font-mono text-slate-400">{k}</td>{vals.map((v: string, i: number) => <td key={i} className="p-1 font-mono text-slate-200">{v}</td>)}</tr>;
                     })}
                     {cmp.metric_keys.map((k: string) => (
-                      <tr key={k}><td className="p-1 font-mono text-emerald-400/80">{k}</td>{cmp.runs.map((r: any) => <td key={r.id} className="p-1 font-mono text-slate-100">{JSON.stringify(r.final_metrics?.[k] ?? '—')}</td>)}</tr>
+                      <tr key={k}><td className="p-1 font-mono text-emerald-400/80">{k}</td>{cmp.runs.map((r: any) => <td key={r.id} className="p-1 font-mono text-slate-100">{r.execution_mode === 'real' && Number.isFinite(r.final_metrics?.[k]) ? r.final_metrics[k] : '—'}</td>)}</tr>
                     ))}
                   </tbody>
                 </table>

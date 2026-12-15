@@ -323,7 +323,7 @@ export const TrainingConsoleView: React.FC<TrainingConsoleViewProps> = ({ projec
 
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={demoMode} onChange={(event) => setDemoMode(event.target.checked)} />
-            Demo training with simulated metrics
+            Demo training for practicing job controls
           </label>
           <Button size="sm" variant="outline" onClick={() => void handlePreflight()}
             disabled={!isConfigValid || !runName.trim()}>
@@ -398,10 +398,11 @@ export const TrainingConsoleView: React.FC<TrainingConsoleViewProps> = ({ projec
             {selectedRun?.error_message && <p role="alert" className="text-sm text-rose-300">{selectedRun.error_message}</p>}
 
             {/* Live Chart */}
-            <LiveMetricChart
-              metrics={selectedRun?.metrics_history ?? []}
-              status={selectedRun?.status || 'idle'}
-            />
+            {selectedRun && selectedRun.execution_mode !== 'real' ? (
+              <p className="text-sm text-slate-400">This run has no measured model metrics.</p>
+            ) : (
+              <LiveMetricChart metrics={selectedRun?.metrics_history ?? []} status={selectedRun?.status || 'idle'} />
+            )}
           </section>
 
           <section className="panel space-y-3">

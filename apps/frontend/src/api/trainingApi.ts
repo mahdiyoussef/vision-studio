@@ -1,5 +1,5 @@
 import { WS_BASE_URL } from './runtimeOrigin';
-import { apiFetch, readApiJson } from './apiClient';
+import { apiJson } from './apiClient';
 
 export interface TrainingMetricPoint {
   epoch: number;
@@ -33,14 +33,11 @@ export async function createTrainingRun(
   projectId: string,
   data: { name: string; model_variant: string; augmentation_recipe_id?: string; dataset_version_id?: string; config_yaml: string; demo_mode?: boolean }
 ): Promise<TrainingRun> {
-  const response = await apiFetch(`/projects/${projectId}/training-runs`, {
+  return apiJson(`/projects/${projectId}/training-runs`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   });
-
-
-  return readApiJson(response);
 }
 
 export interface TrainingPreflight {
@@ -65,24 +62,21 @@ export async function preflightTraining(projectId: string, data: {
   config_yaml: string;
   demo_mode?: boolean;
 }) {
-  const response = await apiFetch(`/projects/${projectId}/training-preflight`, {
+  return apiJson<TrainingPreflight>(`/projects/${projectId}/training-preflight`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   });
-  return readApiJson<TrainingPreflight>(response);
 }
 
 export async function fetchTrainingRuns(projectId: string): Promise<TrainingRun[]> {
-  const response = await apiFetch(`/projects/${projectId}/training-runs`);
-  return readApiJson(response);
+  return apiJson(`/projects/${projectId}/training-runs`);
 }
 
 export async function cancelTrainingRun(runId: string): Promise<{ id: string; status: TrainingRun['status']; message: string }> {
-  const response = await apiFetch(`/training-runs/${runId}/cancel`, {
+  return apiJson(`/training-runs/${runId}/cancel`, {
     method: 'POST',
   });
-  return readApiJson(response);
 }
 
 export type TrainingStreamState = 'connecting' | 'live' | 'reconnecting' | 'unavailable';

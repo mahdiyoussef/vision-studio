@@ -1,21 +1,10 @@
 import os
+from pathlib import Path
 from typing import List, Dict, Any, Optional
 import cv2
 import numpy as np
-from hashlib import sha256
 
-
-def _checkpoint_digest(path: str) -> str | None:
-    try:
-        if not path or not os.path.isfile(path):
-            return None
-        digest = sha256()
-        with open(path, "rb") as source:
-            for chunk in iter(lambda: source.read(1024 * 1024), b""):
-                digest.update(chunk)
-        return digest.hexdigest()
-    except OSError:
-        return None
+from services.api.services.image_ingestion import file_checksum
 
 
 def mask_to_polygons(mask: np.ndarray, tolerance: float = 1.5) -> List[List[List[float]]]:
@@ -112,26 +101,23 @@ def predict_sam(
     Degrades gracefully: uses local GrabCut/contour seeding when offline, producing
     accurate polygon coordinates for the annotation canvas.
     """
-    # Load image or create mock canvas for testing
-    if os.path.exists(image_path):
-        img = cv2.imread(image_path)
-    else:
-        # Fallback for synthetic/unit tests
-        img = np.zeros((400, 400, 3), dtype=np.uint8)
-        cv2.circle(img, (200, 200), 80, (255, 255, 255), -1)
-
+    img = cv2.imread(image_path) if os.path.isfile(image_path) else None
     if img is None:
-        raise ValueError(f"Unable to read image at: {image_path}")
+        raise ValueError("The source image is unavailable.")
 
     h, w = img.shape[:2]
     mask = np.zeros((h, w), dtype=np.uint8)
     adapter = "grabcut-fallback"
-    score = 0.94
+    score = None
     checkpoint_digest = None
     real = _predict_with_installed_sam(img, points, labels, box_hint)
     if real is not None:
         mask, score, adapter, checkpoint = real
-        checkpoint_digest = _checkpoint_digest(checkpoint)
+        try:
+            if checkpoint and os.path.isfile(checkpoint):
+                checkpoint_digest = file_checksum(Path(checkpoint))
+        except OSError:
+            pass
 
     # If no real adapter was available, use local GrabCut as an explicit fallback.
     if real is None and box_hint and len(box_hint) == 4:
@@ -146,16 +132,16 @@ def predict_sam(
             try:
                 cv2.grabCut(img, grab_mask, rect, bgd_model, fgd_model, iterCount=3, mode=cv2.GC_INIT_WITH_RECT)
                 mask = np.where((grab_mask == 2) | (grab_mask == 0), 0, 255).astype(np.uint8)
-            except Exception:
-                mask[y1:y2, x1:x2] = 255
+            except cv2.error:
+                pass
     elif real is None and points:
         # Point prompt segmentation
         # Seed positive points as foreground
         fg_points = [p for p, label in zip(points, labels) if label == 1]
         bg_points = [p for p, label in zip(points, labels) if label == 0]
 
-        if not fg_points and points:
-            fg_points = [points[0]]
+        if not fg_points:
+            raise ValueError("Provide a positive point or a bounding box.")
 
         # Compute bounding region around positive points
         xs = [int(p[0]) for p in fg_points]
@@ -183,25 +169,15 @@ def predict_sam(
         try:
             cv2.grabCut(img, grab_mask, rect, bgd_model, fgd_model, iterCount=3, mode=cv2.GC_INIT_WITH_MASK)
             mask = np.where((grab_mask == cv2.GC_FGD) | (grab_mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
-        except Exception:
-            for px, py in fg_points:
-                ix, iy = int(round(px)), int(round(py))
-                cv2.circle(mask, (ix, iy), 30, 255, -1)
-    elif real is None:
-        # Default center region
-        cx, cy = w // 2, h // 2
-        cv2.circle(mask, (cx, cy), min(w, h) // 4, 255, -1)
+        except cv2.error:
+            pass
 
-    # Simplify to polygon contours
     polygons = mask_to_polygons(mask, tolerance=tolerance)
-
     if not polygons:
-        # Fallback polygon around prompt
-        if points:
-            px, py = points[0]
-            polygons = [[[px - 20, py - 20], [px + 20, py - 20], [px + 20, py + 20], [px - 20, py + 20]]]
-        else:
-            polygons = [[[10, 10], [50, 10], [50, 50], [10, 50]]]
+        return {
+            "polygons": [], "scores": [], "area": 0.0, "bbox": {},
+            "adapter": adapter, "model_id": adapter, "checkpoint_sha256": checkpoint_digest,
+        }
 
     # Calculate overall area & bounding box
     all_x = [pt[0] for poly in polygons for pt in poly]
@@ -214,11 +190,11 @@ def predict_sam(
         "w": float(max_x - min_x),
         "h": float(max_y - min_y),
     }
-    area = float(bbox["w"] * bbox["h"])
+    area = float(cv2.countNonZero(mask))
 
     return {
         "polygons": polygons,
-        "scores": [score for _ in polygons],
+        "scores": [score for _ in polygons] if score is not None and 0 <= score <= 1 else [],
         "mask_rle": None,
         "area": area,
         "bbox": bbox,

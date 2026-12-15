@@ -554,18 +554,6 @@ async def start_hyperparameter_search(
         maximize_metric=body.maximize_metric,
     )
 
-    # Queue the first trial as a real training run against the validation split.
-    # This is a placeholder that the training worker picks up; the metric is
-    # filled in when the run completes. Holdout is prohibited.
-    first_params = hp_service.sample_parameters(body.search_space)
-    await hp_service.record_trial(
-        db=db,
-        search_id=search_id,
-        params=first_params,
-        metric_value=0.0,
-        epoch=1,
-    )
-
     status_data = await hp_service.get_study_status(db, search_id)
     return HPSearchResponse(**status_data)
 

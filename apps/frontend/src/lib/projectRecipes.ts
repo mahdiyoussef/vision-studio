@@ -15,8 +15,8 @@ interface ProjectRecipe {
 
 export const projectRecipes: Record<ProjectRecipeId, ProjectRecipe> = {
   inspection: {
-    id: 'inspection', title: 'Part Inspection', task: 'detection',
-    description: 'Locate components in a top-down inspection image.',
+    id: 'inspection', title: 'Component Detection', task: 'detection',
+    description: 'Locate components in a top-down image.',
     starterLabels: ['Housing', 'Spacer'], sample: '/inspection-bench.webp', sampleName: 'inspection-bench.webp',
     guidance: 'Draw a box around each housing and spacer.',
   },
@@ -32,8 +32,14 @@ export const projectRecipes: Record<ProjectRecipeId, ProjectRecipe> = {
     starterLabels: ['Square', 'Disk'], sample: '/recipes/practice-shapes.png', sampleName: 'practice-shapes.png',
     guidance: 'Switch to the polygon tool and trace the boundary of each shape.',
   },
+  medical: {
+    id: 'medical', title: 'Medical Imagery', task: 'segmentation',
+    description: 'Practice labeling regions with a synthetic image, then import your research images.',
+    starterLabels: ['Region'], sample: '/recipes/practice-shapes.png', sampleName: 'practice-shapes.png',
+    guidance: 'Use the polygon tool to trace a practice region. Replace the sample with your imagery when ready.',
+  },
   aerial: {
-    id: 'aerial', title: 'Aerial Mapping', task: 'detection',
+    id: 'aerial', title: 'Satellite Imagery', task: 'detection',
     description: 'Locate features in a map-aligned practice image.',
     starterLabels: ['Building'], sample: '/recipes/practice-aerial.png', sampleName: 'practice-aerial.png',
     guidance: 'Draw boxes around building footprints, then open GeoAI map to check their placement.',

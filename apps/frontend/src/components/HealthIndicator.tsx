@@ -58,6 +58,16 @@ export const HealthIndicator: React.FC<HealthIndicatorProps> = ({
           v{healthData.version}{latencyMs !== null ? ` · ${latencyMs} ms` : ''}
         </span>
       )}
+
+      {status === 'disconnected' && (
+        <button
+          type="button"
+          onClick={() => void checkHealth()}
+          className="ml-2 rounded border border-slate-700 px-1.5 py-0.5 text-[11px] font-medium text-slate-200 hover:bg-slate-800"
+        >
+          Retry
+        </button>
+      )}
     </div>
   );
 };

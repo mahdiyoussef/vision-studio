@@ -2,11 +2,11 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { Project } from '@vision-studio/shared-types';
 import { SettingsView } from './SettingsView';
-import { desktopBridge, fetchRuntimeDiagnostics, readTrainingDevice, writeTrainingDevice } from '@/api/desktopSettings';
+import { fetchRuntimeDiagnostics, readTrainingDevice, writeTrainingDevice } from '@/api/desktopSettings';
 import { getProject, previewClassRetirement, retireProjectClass } from '@/api/projectsApi';
 
 vi.mock('@/api/desktopSettings', () => ({
-  desktopBridge: vi.fn(), fetchRuntimeDiagnostics: vi.fn(), readTrainingDevice: vi.fn(), writeTrainingDevice: vi.fn(),
+  fetchRuntimeDiagnostics: vi.fn(), readTrainingDevice: vi.fn(), writeTrainingDevice: vi.fn(),
 }));
 vi.mock('@/api/projectsApi', () => ({
   getProject: vi.fn(), previewClassRetirement: vi.fn(), retireProjectClass: vi.fn(),
@@ -40,20 +40,6 @@ it('loads diagnostics and saves the default device', async () => {
   expect(await screen.findByText('Training device saved.')).toBeVisible();
   expect(change).toHaveBeenCalledWith('cpu');
   expect(writeTrainingDevice).toHaveBeenCalledWith('cpu');
-});
-
-it('loads and updates the desktop export folder', async () => {
-  const bridge = {
-    readExportDirectory: vi.fn().mockResolvedValue('/old'), chooseExportDirectory: vi.fn().mockResolvedValue('/new'),
-    resetExportDirectory: vi.fn(), readCvatLink: vi.fn(), writeCvatLink: vi.fn(), openCvatJob: vi.fn(), readTrainingDevice: vi.fn(), writeTrainingDevice: vi.fn(), openWorkspaceData: vi.fn(),
-  };
-  vi.mocked(desktopBridge).mockReturnValue(bridge);
-  render(<SettingsView project={null} onProjectChange={vi.fn()} onTrainingDeviceChange={vi.fn()} />);
-  await screen.findByText('/old');
-  fireEvent.click(screen.getByRole('button', { name: 'Choose export folder' }));
-  expect(await screen.findByText('/new')).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'Use system default' }));
-  expect(await screen.findByText('System default')).toBeVisible();
 });
 
 it('requires a current impact preview before merging a label', async () => {

@@ -4,12 +4,8 @@ Provides granular evaluation metrics:
 - Multi-class Confusion Matrix with Background (False Positive / False Negative) handling
 - Per-class Precision-Recall curves with Area Under Curve (AUC / AP50) calculation
 """
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any
 import numpy as np
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
-
-from services.api.models import ConfusionMatrixRecord, TrainingRun
 
 
 def calculate_confusion_matrix(
@@ -131,51 +127,4 @@ def compute_pr_curve(
         "class_name": class_name,
         "auc": round(auc, 4),
         "points": points,
-    }
-
-
-async def get_or_generate_confusion_matrix(training_run_id: str, db: AsyncSession) -> Dict[str, Any]:
-    """Retrieve existing confusion matrix or generate a realistic synthesized matrix from run metrics."""
-    query = select(ConfusionMatrixRecord).where(ConfusionMatrixRecord.training_run_id == training_run_id)
-    res = await db.execute(query)
-    record = res.scalar_one_or_none()
-
-    if record:
-        return {
-            "training_run_id": training_run_id,
-            "classes": record.classes,
-            "matrix": record.matrix,
-            "background_row": record.background_row,
-            "background_col": record.background_col,
-        }
-
-    # Fallback: synthesize matrix from training run classes/metrics
-    run_q = select(TrainingRun).where(TrainingRun.id == training_run_id)
-    run_res = await db.execute(run_q)
-    run = run_res.scalar_one_or_none()
-
-    classes = ["target_a", "target_b"]
-    if run and run.project:
-        classes = [c.name for c in run.project.classes] or classes
-
-    n = len(classes)
-    # Generate realistic diagonal-heavy matrix for completed run
-    mat = [[15 if i == j else 1 for j in range(n)] for i in range(n)]
-
-    new_rec = ConfusionMatrixRecord(
-        training_run_id=training_run_id,
-        classes=classes,
-        matrix=mat,
-        background_row=[2] * n,
-        background_col=[1] * n,
-    )
-    db.add(new_rec)
-    await db.commit()
-
-    return {
-        "training_run_id": training_run_id,
-        "classes": classes,
-        "matrix": mat,
-        "background_row": [2] * n,
-        "background_col": [1] * n,
     }

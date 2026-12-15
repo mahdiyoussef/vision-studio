@@ -8,8 +8,8 @@ interface LiveMetricChartProps {
 }
 
 const series = [
-  { key: 'map50', name: 'mAP @ 0.50', color: '#b6afa4' },
-  { key: 'map50_95', name: 'mAP @ 0.50:0.95', color: '#efb46c' },
+  { key: 'map50', name: 'mAP @ 0.50', color: '#a7e1cc' },
+  { key: 'map50_95', name: 'mAP @ 0.50:0.95', color: '#9fbaff' },
 ] as const;
 
 function formatMetric(value: number | undefined, percent = false) {
@@ -43,8 +43,8 @@ function ValidationPlot({ metrics }: Pick<LiveMetricChartProps, 'metrics'>) {
       const y = (value: number) => bottom - Math.max(0, Math.min(value, 1)) * (bottom - top);
       context.font = '11px "IBM Plex Mono", monospace';
       context.textBaseline = 'middle';
-      context.strokeStyle = '#36342f';
-      context.fillStyle = '#aaa398';
+      context.strokeStyle = '#2b3a50';
+      context.fillStyle = '#a8b8cf';
       context.lineWidth = 1;
       for (const value of [0, .25, .5, .75, 1]) {
         const line = y(value);

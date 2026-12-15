@@ -48,7 +48,7 @@ it('submits demo mode only when selected and labels the simulated run', async ()
     return demo;
   });
   render(<TrainingConsoleView projectId="project" />);
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Demo training with simulated metrics' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Demo training for practicing job controls' }));
   fireEvent.click(screen.getByRole('button', { name: /Launch demo training/i }));
   expect(await screen.findAllByText('Demo · Simulated')).not.toHaveLength(0);
   expect(createTrainingRun).toHaveBeenCalledWith('project', expect.objectContaining({ demo_mode: true }));

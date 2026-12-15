@@ -14,13 +14,12 @@ auditable. Proposals are left unapproved until a human reviews them.
 from __future__ import annotations
 
 import math
-import os
 from typing import List, Dict, Any, Optional, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
+from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from services.api.models import MediaAsset, Annotation, ProjectClass, DatasetVersion
+from services.api.models import MediaAsset, Annotation, ProjectClass
 from services.api.services.dataset_health import difference_hash
 
 
@@ -213,17 +212,3 @@ class ActiveLearningService:
                 break
 
         return final
-
-    async def record_selection(
-        self,
-        db: AsyncSession,
-        project_id: str,
-        media_id: str,
-        rationale: str,
-        selected_by: str = "system",
-    ) -> None:
-        """Persist an active-learning selection for auditability."""
-        # Store as a lightweight record; this could be a dedicated table.
-        # For now we use a DatasetVersion-style marker or a lightweight log.
-        # The selection is recorded in the review system as pending.
-        pass

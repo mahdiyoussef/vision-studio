@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Project } from '@vision-studio/shared-types';
 import { Sidebar, navigationLabel, type NavItemKey } from './components/Sidebar';
 import { Header } from './components/Header';
@@ -23,6 +23,11 @@ export function App() {
   const [labelingTarget, setLabelingTarget] = useState<{ mediaId: string; annotationId?: string }>();
   const [trainingDevice, setTrainingDevice] = useState('auto');
   const [commandsOpen, setCommandsOpen] = useState(false);
+  const main = useRef<HTMLElement>(null);
+
+  useLayoutEffect(() => {
+    main.current?.scrollTo?.(0, 0);
+  }, [activeTab]);
 
   useEffect(() => {
     let active = true;
@@ -114,7 +119,7 @@ export function App() {
       <div className="shell-content">
         <Header title={navigationLabel(activeTab)} projectName={activeTab === 'projects' ? undefined : selectedProject?.name}
           onOpenCommands={() => setCommandsOpen(true)} />
-        <main id="workspace-main" className="shell-main" tabIndex={-1}>
+        <main id="workspace-main" className="shell-main" tabIndex={-1} ref={main}>
           <AppErrorBoundary key={`${activeTab}:${selectedProject?.id ?? ''}`}>{renderContent()}</AppErrorBoundary>
         </main>
       </div>

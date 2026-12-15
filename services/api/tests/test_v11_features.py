@@ -428,12 +428,16 @@ async def test_sam_mask_to_polygon_simplification_reduces_vertex_count():
 
 
 @pytest.mark.asyncio
-async def test_sam_predict_endpoint(client: AsyncClient, db_session: AsyncSession):
+async def test_sam_predict_endpoint(client: AsyncClient, db_session: AsyncSession, tmp_path):
+    from PIL import Image, ImageDraw
+    image = Image.new("RGB", (400, 400), "black")
+    ImageDraw.Draw(image).ellipse((170, 170, 230, 230), fill="white")
+    image.save(tmp_path / "sam_test.jpg")
     proj = Project(user_id="u1", name="SAM Project", task_type="segmentation")
     db_session.add(proj)
     await db_session.flush()
 
-    media = MediaAsset(project_id=proj.id, filename="sam_test.jpg", file_path="/tmp/sam_test.jpg", width=400, height=400)
+    media = MediaAsset(project_id=proj.id, filename="sam_test.jpg", file_path=str(tmp_path / "sam_test.jpg"), width=400, height=400)
     db_session.add(media)
     await db_session.commit()
 
@@ -447,6 +451,7 @@ async def test_sam_predict_endpoint(client: AsyncClient, db_session: AsyncSessio
     assert len(data["polygons"][0]) >= 3
     assert data["area"] > 0
     assert "x" in data["bbox"]
+    assert data["scores"] == []
 
 
 @pytest.mark.asyncio
@@ -457,8 +462,10 @@ async def test_sam_endpoint_reports_real_adapter_provenance(client: AsyncClient,
     await db_session.flush()
     checkpoint = tmp_path / "sam-checkpoint.pt"
     checkpoint.write_bytes(b"sam fixture")
+    from PIL import Image
+    Image.new("RGB", (200, 200)).save(tmp_path / "sam-adapter.jpg")
     media = MediaAsset(project_id=proj.id, filename="sam-adapter.jpg",
-                       file_path="/tmp/missing-sam-adapter.jpg", width=200, height=200)
+                       file_path=str(tmp_path / "sam-adapter.jpg"), width=200, height=200)
     db_session.add(media)
     await db_session.commit()
 
@@ -546,7 +553,7 @@ async def test_video_box_propagation(client: AsyncClient, db_session: AsyncSessi
     )
     assert api_res.status_code == 200
     data = api_res.json()
-    assert data["propagated_count"] > 0
+    assert data["propagated_count"] == 0
 
 
 # --- F14: RTSP / IP Camera Connector Tests ---
@@ -674,8 +681,8 @@ async def test_hyperparameter_search_service(client: AsyncClient, db_session: As
     status_res = await client.get(f"/hp-searches/{search_id}/status")
     assert status_res.status_code == 200
     data = status_res.json()
-    assert data["completed_trials"] >= 1
-    assert data["best_params"] is not None
+    assert data["completed_trials"] == 0
+    assert data["best_params"] is None
 
 
 # --- F11: Synthetic Data Generator Tests ---
@@ -798,33 +805,35 @@ async def test_model_distillation(client: AsyncClient, db_session: AsyncSession)
 # --- F18: Custom Model Adapter Plugins Tests ---
 
 @pytest.mark.asyncio
-async def test_plugin_adapter_service_and_api(client: AsyncClient):
-    from services.api.services.plugin_adapter_service import plugin_manager, DummyCustomDetector
+async def test_plugin_adapter_service_and_api(client: AsyncClient, monkeypatch):
+    from services.api.services.plugin_adapter_service import CVStudioModelAdapter, plugin_manager
 
-    # Adapter executes cycle
-    detector = DummyCustomDetector()
-    train_res = detector.train({}, "/tmp/data", "/tmp/out")
-    assert train_res["status"] == "completed"
+    class TestAdapter(CVStudioModelAdapter):
+        def train(self, config, dataset_path, output_dir):
+            return {}
 
-    val_res = detector.val("/tmp/model.pt", "/tmp/data")
-    assert val_res["map50"] > 0.8
+        def val(self, checkpoint, dataset_path):
+            return {}
 
-    dets = detector.infer("/tmp/model.pt", "/tmp/img.jpg")
-    assert len(dets) == 1
+        def infer(self, checkpoint, image_path, conf=0.25):
+            return []
 
-    exp = detector.export("/tmp/model.pt", "onnx")
-    assert exp.endswith(".onnx")
+        def export(self, checkpoint, format, **kwargs):
+            return f"{checkpoint}.{format}"
 
-    # Plugin Manager
     with pytest.raises(TypeError):
         plugin_manager.register_plugin("invalid", object())
 
-    # API Endpoint
     api_res = await client.get("/plugins")
     assert api_res.status_code == 200
-    plugins = api_res.json()
-    assert len(plugins) >= 1
-    assert any(p["plugin_name"] == "rtdetr_custom" for p in plugins)
+    assert api_res.json() == []
+    monkeypatch.setattr(plugin_manager, "_plugins", {})
+    adapter = TestAdapter()
+    plugin_manager.register_plugin("registered_detector", adapter)
+    assert plugin_manager.get_plugin("registered_detector") is adapter
+    assert (await client.get("/plugins")).json() == [
+        {"plugin_name": "registered_detector", "plugin_class": "TestAdapter", "status": "active"},
+    ]
 
 
 # --- F20: Local Semantic Search & Clustering Tests ---

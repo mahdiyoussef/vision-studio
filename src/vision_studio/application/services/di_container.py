@@ -27,6 +27,7 @@ from vision_studio.infrastructure.persistence.mongo_repositories import (
     MongoProjectRepository,
     MongoSessionRepository,
 )
+from vision_studio.infrastructure.persistence.mongo_statistics import MongoStatistics
 
 
 class Container(containers.DeclarativeContainer):
@@ -43,6 +44,7 @@ class Container(containers.DeclarativeContainer):
     detection_repo = providers.Singleton(MongoDetectionRepository, db=db)
     measurement_repo = providers.Singleton(MongoMeasurementRepository, db=db)
     session_repo = providers.Singleton(MongoSessionRepository, db=db)
+    statistics = providers.Singleton(MongoStatistics, db=db)
 
     # -------------------------------------------------------------
     # Infrastructure: Adapters
@@ -53,7 +55,7 @@ class Container(containers.DeclarativeContainer):
     rtsp_adapter = providers.Factory(RTSPAdapter)
 
     model_registry = providers.Dict({
-        "yolo": yolo_adapter
+        "yolo": yolo_adapter.provider
     })
 
     camera_registry = providers.Dict({
@@ -81,6 +83,8 @@ class Container(containers.DeclarativeContainer):
         session_repo=session_repo,
         detection_repo=detection_repo,
         measurement_repo=measurement_repo,
+        record_observation=statistics.provided.record,
+        model_directory=config.model_directory,
         active_learning=active_learning,
         model_registry=model_registry
     )

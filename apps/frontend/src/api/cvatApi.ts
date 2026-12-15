@@ -1,5 +1,4 @@
 import { apiFetch, readApiJson } from './apiClient';
-import { desktopBridge } from './desktopSettings';
 import type { AnnotationInput } from './mediaApi';
 
 export interface CvatLink {
@@ -44,8 +43,7 @@ export const checkCvatRevision = (projectId: string, credentials: CvatCredential
   cvatRequest(projectId, 'check-revision', { ...credentials, revision });
 
 export async function readCvatLink(projectId: string): Promise<CvatLink | null> {
-  const bridge = desktopBridge();
-  const raw = bridge ? await bridge.readCvatLink(projectId) : localStorage.getItem(`visionstudio.cvat.${projectId}`);
+  const raw = localStorage.getItem(`visionstudio.cvat.${projectId}`);
   if (!raw) return null;
   const value = JSON.parse(raw) as CvatLink;
   if (typeof value?.server !== 'string' || !Number.isInteger(value.task_id) || value.task_id < 1) return null;
@@ -54,14 +52,10 @@ export async function readCvatLink(projectId: string): Promise<CvatLink | null> 
 
 export async function saveCvatLink(projectId: string, { server, task_id }: CvatLink): Promise<void> {
   const value = JSON.stringify({ server, task_id });
-  const bridge = desktopBridge();
-  if (bridge) await bridge.writeCvatLink(projectId, value);
-  else localStorage.setItem(`visionstudio.cvat.${projectId}`, value);
+  localStorage.setItem(`visionstudio.cvat.${projectId}`, value);
 }
 
 export async function openCvatJob(task: CvatLink, jobId: number): Promise<void> {
   const url = `${task.server}/tasks/${task.task_id}/jobs/${jobId}`;
-  const bridge = desktopBridge();
-  if (bridge) await bridge.openCvatJob(url);
-  else window.open(url, '_blank', 'noopener,noreferrer');
+  window.open(url, '_blank', 'noopener,noreferrer');
 }

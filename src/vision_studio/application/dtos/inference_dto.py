@@ -2,6 +2,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import List, Optional
 
+LOW_CONFIDENCE_THRESHOLD = 0.6
+
 
 @dataclass
 class DetectionDTO:

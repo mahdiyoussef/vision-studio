@@ -46,20 +46,7 @@ jobs:
             echo "tag=v$version" >> "$GITHUB_OUTPUT"
           fi
 
-  web:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - run: npm --prefix frontend ci
-      - run: npm --prefix frontend test
-      - run: npm --prefix frontend run build
-
-  electron:
+  frontend:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -68,11 +55,11 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+      - run: npm run lint:frontend
       - run: npm run test:frontend
-      - run: npm run test:desktop
       - run: npm run build:frontend
 
-  electron-api:
+  studio-api:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -82,9 +69,9 @@ jobs:
           cache: pip
           cache-dependency-path: |
             services/api/requirements.txt
-            services/api/requirements-desktop.txt
-      - run: python -m pip install -r services/api/requirements.txt -r services/api/requirements-desktop.txt
-      - name: Test the Electron API with a disposable catalog
+            services/api/requirements-studio.txt
+      - run: python -m pip install -r services/api/requirements.txt -r services/api/requirements-studio.txt
+      - name: Test the Studio API with a disposable catalog
         run: |
           qa_dir="$(mktemp -d)"
           ln -s "$GITHUB_WORKSPACE/infra" "$qa_dir/infra"
@@ -130,7 +117,7 @@ jobs:
 
   release:
     if: needs.release-version.outputs.tag != ''
-    needs: [release-version, web, electron, electron-api, test]
+    needs: [release-version, frontend, studio-api, test]
     permissions:
       contents: write
     uses: ./.github/workflows/release.yml

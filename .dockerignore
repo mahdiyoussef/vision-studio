@@ -38,3 +38,8 @@
 !pyproject.toml
 !README.md
 /docs/
+!services/
+!services/api/
+!services/api/**
+**/__pycache__/
+services/api/tests/

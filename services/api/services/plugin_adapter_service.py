@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import Dict, Any, List, Type
+from typing import Dict, Any, List
 
 
 class CVStudioModelAdapter(ABC):
@@ -29,31 +29,11 @@ class CVStudioModelAdapter(ABC):
         pass
 
 
-class DummyCustomDetector(CVStudioModelAdapter):
-    """Built-in reference detector plugin for RT-DETR / custom PyTorch architecture."""
-
-    def train(self, config: Dict[str, Any], dataset_path: str, output_dir: str) -> Dict[str, Any]:
-        return {"status": "completed", "map50": 0.88, "epochs": config.get("epochs", 10)}
-
-    def val(self, checkpoint: str, dataset_path: str) -> Dict[str, Any]:
-        return {"map50": 0.88, "precision": 0.91, "recall": 0.85}
-
-    def infer(self, checkpoint: str, image_path: str, conf: float = 0.25) -> List[Dict[str, Any]]:
-        return [
-            {"class_name": "target", "confidence": 0.94, "bbox": {"x": 0.1, "y": 0.1, "w": 0.3, "h": 0.4}}
-        ]
-
-    def export(self, checkpoint: str, format: str, **kwargs) -> str:
-        return f"{checkpoint}.{format}"
-
-
 class PluginManager:
     """Manages discovery and lifecycle of custom model plugins."""
 
     def __init__(self):
-        self._plugins: Dict[str, CVStudioModelAdapter] = {
-            "rtdetr_custom": DummyCustomDetector(),
-        }
+        self._plugins: Dict[str, CVStudioModelAdapter] = {}
 
     def register_plugin(self, name: str, adapter_instance: Any):
         if not isinstance(adapter_instance, CVStudioModelAdapter):

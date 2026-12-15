@@ -45,7 +45,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          target: release
+          target: studio
           platforms: linux/amd64
           load: true
           tags: ${{ env.DOCKERHUB_USERNAME }}/vision-studio-api:${{ env.VISIONSTUDIO_VERSION }}
@@ -55,7 +55,8 @@ jobs:
       - name: Build the web release image
         uses: docker/build-push-action@v7
         with:
-          context: ./frontend
+          context: .
+          file: apps/frontend/Dockerfile
           platforms: linux/amd64
           load: true
           tags: ${{ env.DOCKERHUB_USERNAME }}/vision-studio-web:${{ env.VISIONSTUDIO_VERSION }}
@@ -63,12 +64,6 @@ jobs:
           cache-from: type=gha,scope=release-web
           cache-to: type=gha,scope=release-web,mode=max,ignore-error=true
 
-      - name: Prepare isolated Compose credentials
-        shell: bash
-        run: |
-          secret="$(openssl rand -hex 32)"
-          echo "::add-mask::$secret"
-          echo "VISIONSTUDIO_JWT_SECRET=$secret" >> "$GITHUB_ENV"
       - name: Verify browser access and persistence across restart
         shell: bash
         run: |
@@ -78,10 +73,10 @@ jobs:
           docker compose -f compose.release.yml up -d --wait --wait-timeout 120
           node tests/e2e/release-web.mjs
       - name: Show container logs on failure
-        if: failure() && env.VISIONSTUDIO_JWT_SECRET != ''
+        if: failure()
         run: docker compose -f compose.release.yml logs --no-color
       - name: Clean up the test stack
-        if: always() && env.VISIONSTUDIO_JWT_SECRET != ''
+        if: always()
         run: docker compose -f compose.release.yml down --volumes
 
       - name: Save the tested Docker images
@@ -101,51 +96,8 @@ jobs:
           compression-level: 0
           retention-days: 7
 
-  desktop-linux:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-          cache: npm
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
-          cache: pip
-          cache-dependency-path: services/api/requirements-desktop.txt
-      - run: npm ci
-      - run: python -m pip install -r services/api/requirements-desktop.txt
-      - name: Build the Linux desktop package
-        shell: bash
-        run: |
-          npm pkg set "version=${VISIONSTUDIO_VERSION#v}" --workspace @vision-studio/desktop
-          VISIONSTUDIO_PYTHON="$(command -v python)" npm run package:desktop:dir
-      - name: Verify the unpacked desktop build
-        shell: bash
-        run: |
-          npx playwright install-deps chromium
-          if ! unshare --user --map-root-user true; then
-            export VISIONSTUDIO_TEST_NO_SANDBOX=1
-          fi
-          xvfb-run -a npm run test:e2e:desktop -- "$PWD/dist/linux-unpacked/visionstudio"
-      - name: Archive the verified desktop build
-        shell: bash
-        run: |
-          mkdir -p release-assets
-          tar -czf "release-assets/visionstudio-$VISIONSTUDIO_VERSION-linux-x64.tar.gz" -C dist/linux-unpacked .
-      - uses: actions/upload-artifact@v7
-        with:
-          name: release-desktop-linux-x64
-          path: release-assets/*.tar.gz
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
-
   publish:
-    needs: [containers, desktop-linux]
+    needs: [containers]
     runs-on: ubuntu-latest
     concurrency:
       group: release-${{ inputs.tag }}
@@ -170,8 +122,7 @@ jobs:
         run: |
           for asset in \
             "vision-studio-api-$VISIONSTUDIO_VERSION-linux-amd64.tar.gz" \
-            "vision-studio-web-$VISIONSTUDIO_VERSION-linux-amd64.tar.gz" \
-            "visionstudio-$VISIONSTUDIO_VERSION-linux-x64.tar.gz"; do
+            "vision-studio-web-$VISIONSTUDIO_VERSION-linux-amd64.tar.gz"; do
             if [[ ! -s "release-assets/$asset" || "$(stat -c %s "release-assets/$asset")" -ge 2147483648 ]]; then
               echo "::error::Release asset is missing, empty, or at least 2 GiB: $asset"
               exit 1
@@ -213,7 +164,7 @@ jobs:
           done
           jq -n --arg version "$VISIONSTUDIO_VERSION" --arg commit "$RELEASE_COMMIT" \
             --slurpfile api "$RUNNER_TEMP/api-release.json" --slurpfile web "$RUNNER_TEMP/web-release.json" \
-            '{version: $version, commit: $commit, platform: "linux/amd64", desktop_profile: "core", images: [$api[0], $web[0]]}' \
+            '{version: $version, commit: $commit, platform: "linux/amd64", images: [$api[0], $web[0]]}' \
             > release-assets/release-manifest.json
 
       - name: Attach the tested assets to a draft GitHub Release

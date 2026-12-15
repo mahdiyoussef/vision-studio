@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status, WebSocket,
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 import asyncio
+import math
 
 from services.api.database import get_db
 from services.api.models import Project, AugmentationRecipe, DatasetVersion, TrainingRecipeSnapshot, TrainingRun
@@ -251,7 +252,11 @@ async def compare_training_runs(ids: str, db: AsyncSession = Depends(get_db)):
         except Exception:
             cfg = {}
         param_keys.update(cfg.keys())
-        final = (r.metrics_history or [{}])[-1] if r.metrics_history else {}
+        final = (
+            {key: value for key, value in r.metrics_history[-1].items()
+             if type(value) in (int, float) and math.isfinite(value)}
+            if r.execution_mode == "real" and r.metrics_history else {}
+        )
         metric_keys.update(final.keys())
         run_dicts.append({
             "id": r.id,

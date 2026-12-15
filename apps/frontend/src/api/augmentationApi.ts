@@ -1,4 +1,4 @@
-import { apiFetch, readApiJson } from './apiClient';
+import { apiJson } from './apiClient';
 
 export interface TransformStep {
   name: string;
@@ -32,19 +32,15 @@ export async function createAugmentationRecipe(
   name: string,
   pipelineSpec: TransformStep[]
 ): Promise<AugmentationRecipe> {
-  const response = await apiFetch(`/projects/${projectId}/augmentation-recipes`, {
+  return apiJson(`/projects/${projectId}/augmentation-recipes`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, pipeline_spec: pipelineSpec }),
   });
-
-
-  return readApiJson(response);
 }
 
 export async function fetchAugmentationRecipes(projectId: string): Promise<AugmentationRecipe[]> {
-  const response = await apiFetch(`/projects/${projectId}/augmentation-recipes`);
-  return readApiJson(response);
+  return apiJson(`/projects/${projectId}/augmentation-recipes`);
 }
 
 export async function previewAugmentation(
@@ -53,13 +49,10 @@ export async function previewAugmentation(
   mediaId?: string,
   signal?: AbortSignal,
 ): Promise<PreviewResponse> {
-  const response = await apiFetch(`/augmentation-recipes/preview`, {
+  return apiJson('/augmentation-recipes/preview', {
     method: 'POST',
     signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ pipeline_spec: pipelineSpec, sample_bbox: sampleBbox, media_id: mediaId }),
   });
-
-
-  return readApiJson(response);
 }

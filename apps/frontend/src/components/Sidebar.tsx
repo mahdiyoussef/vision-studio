@@ -19,7 +19,9 @@ export const workspaceTabs = Object.keys(navigation) as NavItemKey[];
 
 const groups: { label: string; items: NavItemKey[] }[] = [
   { label: 'Library', items: ['projects', 'quick-start'] },
-  { label: 'Workflow', items: ['labeling', 'dataset-doctor', 'augmentation', 'training', 'inference', 'geoai', 'mlops'] },
+  { label: 'Data preparation', items: ['labeling', 'dataset-doctor', 'augmentation'] },
+  { label: 'Model development', items: ['training', 'inference', 'mlops'] },
+  { label: 'Mapping', items: ['geoai'] },
 ];
 
 interface SidebarProps {

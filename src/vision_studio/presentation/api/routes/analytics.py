@@ -1,41 +1,43 @@
-import random
-
+from dependency_injector.wiring import Provide, inject
 from flask import Blueprint, jsonify, request
 
+from vision_studio.application.services.di_container import Container
+from vision_studio.infrastructure.persistence.mongo_statistics import MongoStatistics
 from vision_studio.presentation.api.auth import require_auth
 
 analytics_bp = Blueprint("analytics", __name__)
 
+
 @analytics_bp.route("/", methods=["GET"])
 @require_auth
-def get_analytics():
-    project_id = request.args.get("project_id", "default_project")
-    # Use project_id as seed for deterministic mock data
-    random.seed(project_id)
+@inject
+def get_analytics(statistics: MongoStatistics = Provide[Container.statistics]):
+    project_id = request.args.get("project_id", "").strip()
+    days = request.args.get("days", "7")
+    experiment_id = request.args.get("experiment_id")
+    if not project_id or len(project_id) > 128 or days not in {"7", "30", "90"}:
+        return jsonify({"error": "Provide a project ID and a range of 7, 30, or 90 days."}), 400
+    if not statistics.has_project(project_id):
+        return jsonify({"error": "Project not found."}), 404
+    if experiment_id is not None and not statistics.get_experiment(project_id, experiment_id):
+        return jsonify({"error": "Experiment not found in this project."}), 404
+    return jsonify(statistics.summarize(project_id, int(days), experiment_id))
 
-    total_inferences = random.randint(50000, 200000)
-    low_confidence_count = random.randint(500, 2000)
-    avg_confidence = round(random.uniform(88.0, 96.0), 1)
 
-    daily_inferences = [random.randint(5000, 25000) for _ in range(7)]
+@analytics_bp.route("/experiments", methods=["GET", "POST"])
+@require_auth
+@inject
+def experiments(statistics: MongoStatistics = Provide[Container.statistics]):
+    project_id = request.args.get("project_id", "").strip()
+    if not project_id or len(project_id) > 128:
+        return jsonify({"error": "Provide a project ID."}), 400
+    if not statistics.has_project(project_id):
+        return jsonify({"error": "Project not found."}), 404
+    if request.method == "GET":
+        return jsonify(statistics.list_experiments(project_id))
 
-    class_distribution = [
-        {"name": "Person", "count": random.randint(10000, 20000), "percent": 45, "color": "bg-emerald-500"},
-        {"name": "Car", "count": random.randint(5000, 12000), "percent": 26, "color": "bg-blue-500"},
-        {"name": "Bicycle", "count": random.randint(2000, 8000), "percent": 18, "color": "bg-indigo-500"},
-        {"name": "Motorcycle", "count": random.randint(500, 3000), "percent": 11, "color": "bg-purple-500"}
-    ]
-
-    # reset seed
-    random.seed()
-
-    return jsonify({
-        "kpi": {
-            "total_inferences": total_inferences,
-            "avg_confidence": avg_confidence,
-            "low_confidence_count": low_confidence_count,
-            "active_learning_synced": round(low_confidence_count * 0.8) # 80% of low conf pushed to edge
-        },
-        "daily_inferences": daily_inferences,
-        "class_distribution": class_distribution
-    })
+    body = request.get_json(silent=True)
+    name = body.get("name") if isinstance(body, dict) else None
+    if not isinstance(name, str) or not 0 < len(name.strip()) <= 120:
+        return jsonify({"error": "Enter an experiment name of 1 to 120 characters."}), 400
+    return jsonify(statistics.create_experiment(project_id, name.strip())), 201

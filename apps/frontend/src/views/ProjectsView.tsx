@@ -6,8 +6,8 @@ import { CreateProjectWizard } from '@/components/CreateProjectWizard';
 import { DeleteProjectModal } from '@/components/DeleteProjectModal';
 import { Button } from '@/components/ui/button';
 import { WorkspaceHeading } from '@/components/WorkspaceHeading';
-import { InspectionExample } from '@/components/InspectionExample';
-import { ArrowUpRight, Plus, RefreshCw } from 'lucide-react';
+import { ImageryDomains } from '@/components/ImageryDomains';
+import { ArrowUpRight, FolderInput, Plus, RefreshCw, ScanLine, Tags } from 'lucide-react';
 
 interface ProjectsViewProps {
   onSelectProject?: (project: Project) => void;
@@ -79,18 +79,18 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({ onSelectProject, onS
         <>
           <section aria-labelledby="first-project-title" className="library-intro">
             <div className="library-intro-copy">
-              <h2 id="first-project-title">Build your<br className="library-title-break" /> first detector</h2>
-              <p>Import images, label objects, and train a model. Then inspect its predictions on a real image.</p>
+              <h2 id="first-project-title">Create your first imagery project</h2>
+              <p>Import images, label objects, and train a model. Review its predictions on a real image.</p>
               <Button variant="outline" size="lg" onClick={() => setWizard('guided')}>
                 Start guided setup <ArrowUpRight size={16} aria-hidden="true" />
               </Button>
             </div>
-            <InspectionExample />
+            <ImageryDomains />
           </section>
           <ol className="library-workflow" aria-label="Guided setup stages">
-            <li><h3>Import images</h3><p>Bring in individual images, a folder, or a ZIP archive.</p></li>
-            <li><h3>Label objects</h3><p>Draw boxes and polygons with the keyboard or pointer.</p></li>
-            <li><h3>Train and inspect</h3><p>Capture a dataset version, then run predictions against it.</p></li>
+            <li><FolderInput size={18} aria-hidden="true" /><div><h3>Import images</h3><p>Bring in individual images, a folder, or a ZIP archive.</p></div></li>
+            <li><Tags size={18} aria-hidden="true" /><div><h3>Label objects</h3><p>Draw boxes and polygons with the keyboard or pointer.</p></div></li>
+            <li><ScanLine size={18} aria-hidden="true" /><div><h3>Train and review</h3><p>Capture a dataset version, then run predictions against it.</p></div></li>
           </ol>
         </>
       ) : !errorMsg && (

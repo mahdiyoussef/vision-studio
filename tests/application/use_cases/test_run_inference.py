@@ -56,20 +56,28 @@ class MockModelAdapter(IModelAdapter):
     def get_info(self): return ModelInfo("mock", "mock", (1,1), 1)
     def unload(self): pass
 
-def test_run_inference_success(dummy_project):
+def test_run_inference_success(dummy_project, dummy_detection, tmp_path):
     project_repo = MockProjectRepository(dummy_project)
     session_repo = MockSessionRepository()
     detection_repo = MockDetectionRepository()
     measurement_repo = MockMeasurementRepository()
 
-    model_registry = {"yolo": MockModelAdapter}
+    weights = tmp_path / "weights.pt"
+    weights.touch()
+    dummy_project.domain_config.model_weights_path = weights.name
+
+    class MeasuredAdapter(MockModelAdapter):
+        def predict(self, frame, conf_threshold=0.25):
+            return [dummy_detection]
+
+    model_registry = {"yolo": MeasuredAdapter}
 
     use_case = RunInferenceUseCase(
         project_repo=project_repo,
         session_repo=session_repo,
         detection_repo=detection_repo,
         measurement_repo=measurement_repo,
-        model_registry=model_registry
+        model_registry=model_registry, model_directory=tmp_path,
     )
 
     frame = np.zeros((100, 100, 3), dtype=np.uint8)
@@ -80,10 +88,10 @@ def test_run_inference_success(dummy_project):
     # Assert
     assert result.session_id == "session_123"
     assert session_repo.created is True # Session was automatically created
-    assert len(detection_repo.saved_detections) == 1 # Mock returns 1 detection
+    assert len(detection_repo.saved_detections) == 1
     assert result.detections[0].id == detection_repo.saved_detections[0].id
     assert result.detections[0].class_name == "stator"
-    assert result.detections[0].xyxy == (0, 0, 100, 100)
+    assert result.detections[0].xyxy == (0, 0, 50, 50)
     assert len(measurement_repo.saved_measurements) == 0
 
 def test_run_inference_project_not_found():

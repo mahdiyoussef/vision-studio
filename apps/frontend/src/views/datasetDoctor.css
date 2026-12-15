@@ -11,7 +11,7 @@
 .doctor-pair { border-block-start: 1px solid var(--color-border); padding-block: 13px; font-size: 13px; }
 .doctor-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-block: 9px; }
 .doctor-image { min-width: 0; background: var(--color-background); border-radius: 6px; overflow: hidden; }
-.doctor-thumbnail { display: grid; place-items: center; width: 100%; height: 145px; object-fit: contain; background: #101210; }
+.doctor-thumbnail { display: grid; place-items: center; width: 100%; height: 145px; object-fit: contain; background: var(--color-slate-950); }
 .doctor-image figcaption { display: grid; gap: 3px; padding: 7px 9px; color: var(--color-slate-300); overflow-wrap: anywhere; }
 .doctor-link { color: var(--color-brand-300); text-align: start; width: fit-content; text-decoration: underline; text-underline-offset: 3px; min-height: 28px; }
 .doctor-sidebar { display: grid; gap: 12px; min-width: 0; }

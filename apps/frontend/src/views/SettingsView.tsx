@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Cpu, FolderOpen, HardDrive } from 'lucide-react';
+import { Cpu, HardDrive } from 'lucide-react';
 import type { Project } from '@vision-studio/shared-types';
 import { Button } from '@/components/ui/button';
 import { WorkspaceHeading } from '@/components/WorkspaceHeading';
 import { CvatTaskPanel } from '@/components/settings/CvatTaskPanel';
 import { ProjectMaintenance } from '@/components/settings/ProjectMaintenance';
-import { desktopBridge, fetchRuntimeDiagnostics, readTrainingDevice, writeTrainingDevice, type RuntimeDiagnostics } from '@/api/desktopSettings';
+import { fetchRuntimeDiagnostics, readTrainingDevice, writeTrainingDevice, type RuntimeDiagnostics } from '@/api/desktopSettings';
 
 interface Props {
   project: Project | null;
@@ -19,23 +19,19 @@ export function SettingsView({ project, onProjectChange, onTrainingDeviceChange,
   const [runtimeError, setRuntimeError] = useState('');
   const [diagnosticRefresh, setDiagnosticRefresh] = useState(0);
   const [device, setDevice] = useState('auto');
-  const [directory, setDirectory] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const bridge = desktopBridge();
 
   useEffect(() => {
     let active = true;
-    void Promise.allSettled([readTrainingDevice(), bridge?.readExportDirectory()]).then(([savedDevice, savedPath]) => {
-      if (!active) return;
-      if (savedDevice.status === 'fulfilled') setDevice(savedDevice.value);
-      else setError('The saved training device could not be loaded. Select a device and save again.');
-      if (savedPath.status === 'fulfilled') setDirectory(savedPath.value ?? null);
-      else setError('The saved export folder could not be loaded.');
+    void readTrainingDevice().then((savedDevice) => {
+      if (active) setDevice(savedDevice);
+    }).catch(() => {
+      if (active) setError('The saved training device could not be loaded. Select a device and save again.');
     });
     return () => { active = false; };
-  }, [bridge]);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -108,31 +104,6 @@ export function SettingsView({ project, onProjectChange, onTrainingDeviceChange,
               <div className="space-y-1 text-xs text-slate-300">
                 <p className="break-all font-mono">{runtime.data_directory}</p>
                 <p>{(runtime.free_bytes / 1024 ** 3).toFixed(1)} GiB free on the data volume</p>
-              </div>
-            )}
-            {bridge && (
-              <div className="space-y-3">
-                <Button size="sm" variant="ghost" disabled={busy} onClick={() => void save(async () => {
-                  const message = await bridge.openWorkspaceData();
-                  if (message) throw new Error(message);
-                  return 'Workspace folder opened.';
-                })}><FolderOpen size={14} className="mr-2" aria-hidden /> Open workspace folder</Button>
-                <div className="space-y-1 border-t border-slate-800 pt-3 text-xs">
-                  <p className="font-medium">Default export folder</p>
-                  <p className="break-all text-slate-300">{directory ?? 'System default'}</p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant="outline" disabled={busy} onClick={() => void save(async () => {
-                    const next = await bridge.chooseExportDirectory();
-                    setDirectory(next);
-                    return next === directory ? '' : 'Export folder saved.';
-                  })}>Choose export folder</Button>
-                  {directory && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void save(async () => {
-                    await bridge.resetExportDirectory();
-                    setDirectory(null);
-                    return 'System export folder restored.';
-                  })}>Use system default</Button>}
-                </div>
               </div>
             )}
           </section>
