@@ -97,7 +97,7 @@ async def test_demo_is_explicit_and_cannot_contribute_production_inference(clien
 async def test_real_inference_receipt_only_saves_issued_predictions_for_the_same_image(
     client, db_session, tmp_path, monkeypatch,
 ):
-    from apps.backend.src.modules.inference.interface import inference_router as inference
+    from apps.backend.src.modules.inference.application import prediction_service as inference
 
     project = await _make_project(client, "Receipt binding")
     first, second = [asset["id"] for asset in await _upload(client, project["id"], 2)]

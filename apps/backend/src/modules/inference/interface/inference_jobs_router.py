@@ -15,7 +15,8 @@ from sqlalchemy.orm import noload
 
 from apps.backend.src.database.session import get_db
 from apps.backend.src.shared.models import CameraRecord, InferenceJob, InferenceLog, MediaAsset
-from apps.backend.src.modules.inference.interface.inference_router import _project_class_map, _resolve_checkpoint, predict
+from apps.backend.src.modules.inference.infrastructure.checkpoint_catalog import project_class_map, resolve_checkpoint
+from apps.backend.src.modules.inference.application.prediction_service import predict
 from apps.backend.src.shared.schemas import InputModel, ResourceId
 from apps.backend.src.modules.inference.infrastructure.camera_service import CameraService
 from apps.backend.src.modules.media.application.image_ingestion import IMAGE_FORMATS
@@ -60,10 +61,10 @@ def job_report(job, *, include_results=False):
 
 
 async def frozen_model(db, project_id, body):
-    classes, default = await _project_class_map(project_id, db)
+    classes, default = await project_class_map(project_id, db)
     checkpoint_sha = model_id = run_id = None
     if not body.demo_mode:
-        checkpoint, _, model_id, run_id = await _resolve_checkpoint(project_id, body.model_version_id, None, db)
+        checkpoint, _, model_id, run_id = await resolve_checkpoint(project_id, body.model_version_id, None, db)
         try:
             checkpoint_sha = await asyncio.to_thread(checksum, checkpoint)
         except OSError as exc:
@@ -224,7 +225,7 @@ async def run_step(project_id: str, job_id: str, body: JobStep, db: Annotated[As
     metadata, input_path, input_sha, video_frame, suffix = await next_input(db, job)
     checkpoint = None
     if not model["demo_mode"]:
-        checkpoint, _, _, run_id = await _resolve_checkpoint(
+        checkpoint, _, _, run_id = await resolve_checkpoint(
             project_id, model["model_version_id"],
             None if model["model_version_id"] else model["training_run_id"], db,
         )

@@ -6,7 +6,7 @@ import pytest
 
 from apps.backend.src.shared import errors
 from apps.backend.src.modules.labeling.interface import lint_router as health
-from apps.backend.src.modules.inference.interface import inference_router as inference
+from apps.backend.src.modules.inference.application import prediction_service as inference
 from apps.backend.src.modules.labeling.domain import annotation_validation
 from apps.backend.src.modules.inference.application.inference_sources import SourceUnavailable
 from test_studio_features import _make_project, _png_bytes, _upload

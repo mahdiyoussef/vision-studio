@@ -420,7 +420,8 @@ async def infer_ensemble(ensemble_id: str, media_id: str, db: AsyncSession = Dep
     """Runs inference across all ensemble models and applies Weighted Box Fusion (WBF) (F7)."""
     import time
     from apps.backend.src.modules.mlops.application.ensemble_service import weighted_box_fusion
-    from apps.backend.src.modules.inference.interface.inference_router import _resolve_checkpoint, _project_class_map, predict
+    from apps.backend.src.modules.inference.infrastructure.checkpoint_catalog import project_class_map, resolve_checkpoint
+    from apps.backend.src.modules.inference.application.prediction_service import predict
 
     ens = (await db.execute(select(EnsembleRecord).where(EnsembleRecord.id == ensemble_id))).scalars().first()
     if not ens:
@@ -431,11 +432,11 @@ async def infer_ensemble(ensemble_id: str, media_id: str, db: AsyncSession = Dep
         raise HTTPException(status_code=404, detail="Media not found in the ensemble project")
 
     start_t = time.perf_counter()
-    cmap, default_id = await _project_class_map(ens.project_id, db)
+    cmap, default_id = await project_class_map(ens.project_id, db)
 
     model_preds: List[List[dict]] = []
     for mv_id in ens.model_version_ids:
-        ckpt, _, _, _ = await _resolve_checkpoint(ens.project_id, mv_id, None, db)
+        ckpt, _, _, _ = await resolve_checkpoint(ens.project_id, mv_id, None, db)
         dets, _ = await predict(media.file_path, ckpt, cmap, default_id)
         model_preds.append(dets)
 
@@ -645,5 +646,3 @@ async def list_model_plugins():
         )
         for p in plugins
     ]
-
-

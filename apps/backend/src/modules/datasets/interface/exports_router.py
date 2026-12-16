@@ -8,7 +8,7 @@ import asyncio
 
 from apps.backend.src.database.session import get_db
 from apps.backend.src.shared.models import BenchmarkResult, DatasetVersion, ModelEvaluation, Project, TrainingRun
-from apps.backend.src.modules.inference.interface.inference_router import _resolve_checkpoint
+from apps.backend.src.modules.inference.infrastructure.checkpoint_catalog import resolve_checkpoint
 from apps.backend.src.shared.schemas import (
     ExportRequestModel, ExportRecordResponse, BenchmarkRunRequest, BenchmarkResultResponse,
 )
@@ -23,7 +23,7 @@ router = APIRouter(tags=["Export & Benchmark"])
 async def export_matrix(project_id: str, body: ExportRequestModel, model_version_id: str = None, training_run_id: str = None, db: AsyncSession = Depends(get_db)):
     if [fmt.lower() for fmt in body.formats] != ["onnx"]:
         raise HTTPException(status_code=400, detail="Validated export currently supports one format, ONNX.")
-    checkpoint, _, model_id, run_id = await _resolve_checkpoint(project_id, model_version_id, training_run_id, db)
+    checkpoint, _, model_id, run_id = await resolve_checkpoint(project_id, model_version_id, training_run_id, db)
     try:
         record = await asyncio.to_thread(export_model, checkpoint, model_id or run_id, "onnx")
     except MLUnavailable as error:
@@ -39,7 +39,7 @@ async def run_benchmark(project_id: str, body: BenchmarkRunRequest, training_run
         raise HTTPException(status_code=400, detail="Measured benchmarks support ONNX on CPU.")
     if body.model_version_id and training_run_id:
         raise HTTPException(status_code=400, detail="Choose either a registered model or a training run.")
-    checkpoint, _, model_id, run_id = await _resolve_checkpoint(project_id, body.model_version_id, training_run_id, db)
+    checkpoint, _, model_id, run_id = await resolve_checkpoint(project_id, body.model_version_id, training_run_id, db)
     run = await db.get(TrainingRun, run_id)
     dataset_id = run.dataset_version_id
     snapshot = await db.get(DatasetVersion, dataset_id) if dataset_id else None
@@ -68,7 +68,7 @@ async def run_benchmark(project_id: str, body: BenchmarkRunRequest, training_run
 
     evaluation = ModelEvaluation(benchmark_id=benchmark_id, **data)
     try:
-        current, _, _, _ = await _resolve_checkpoint(project_id, model_id, None if model_id else run_id, db)
+        current, _, _, _ = await resolve_checkpoint(project_id, model_id, None if model_id else run_id, db)
         run = await db.get(TrainingRun, run_id)
         snapshot = await db.get(DatasetVersion, dataset_id)
         if (
