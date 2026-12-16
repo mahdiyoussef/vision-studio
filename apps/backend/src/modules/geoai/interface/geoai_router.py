@@ -21,7 +21,7 @@ from apps.backend.src.modules.media.application.image_ingestion import MAX_IMAGE
 from apps.backend.src.modules.projects.application.project_classes import lock_project
 from apps.backend.src.modules.geoai.infrastructure.raster_georeference import RasterUnavailable, prepare_raster
 from apps.backend.src.modules.geoai.infrastructure.stac_catalog import CatalogError, StacCatalog
-from apps.backend.src.modules.media.interface.media_router import STORAGE_DIR, generate_thumbnail
+from apps.backend.src.modules.media.infrastructure.media_storage import STORAGE_DIR, generate_thumbnail
 
 router = APIRouter(prefix="/projects/{project_id}/geo", tags=["GeoAI"])
 RASTER_TASKS = asyncio.Semaphore(2)
