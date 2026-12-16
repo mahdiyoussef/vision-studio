@@ -14,9 +14,10 @@ test('project CRUD is saved and rendered from the backend across reloads', async
   try {
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
-    const initial = await request.get('/api/projects');
-    expect(await initial.json()).toEqual([]);
     await expect(page.getByRole('heading', { name: /Create your first imagery project/i })).toBeVisible();
+    const initial = await request.get('/api/projects');
+    await expect(initial).toBeOK();
+    expect(await initial.json()).toEqual([]);
     await expect(page.getByRole('heading', { level: 3, name })).toHaveCount(0);
     await page.getByRole('button', { name: 'Create Project', exact: true }).click();
     const wizard = page.getByRole('dialog', { name: 'Create New CV Project' });
