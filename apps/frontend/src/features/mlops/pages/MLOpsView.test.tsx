@@ -13,7 +13,10 @@ vi.mock('@/services/studioApi', async (importOriginal) => ({
   rollbackModel: vi.fn(), fetchConfusionMatrix: vi.fn(), fetchPredictionErrors: vi.fn(), fetchPRCurve: vi.fn(),
   fetchReleasePolicy: vi.fn(), saveReleasePolicy: vi.fn(),
 }));
-vi.mock('@/features/training/api/trainingApi', () => ({ fetchTrainingRuns: vi.fn() }));
+vi.mock('@/features/training/api/trainingApi', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/features/training/api/trainingApi')>(),
+  fetchTrainingRuns: vi.fn(),
+}));
 vi.mock('@/features/datasets/components/DatasetVersions', () => ({
   DatasetVersions: ({ onOpenImage }: { onOpenImage?: (mediaId: string, annotationId?: string) => void }) => (
     onOpenImage && <button onClick={() => onOpenImage('image-1', 'annotation-1')}>Open changed annotation</button>

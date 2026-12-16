@@ -1,3 +1,5 @@
+import { apiJson as req } from '@/services/apiClient';
+
 import { WS_BASE_URL } from '@/services/runtimeOrigin';
 import { apiJson } from '@/services/apiClient';
 
@@ -183,3 +185,37 @@ export function subscribeToTrainingMetrics(
     if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) socket.close();
   };
 }
+
+export const fetchTrainingPresets = () => req<{ name: string; config: any; yaml: string }[]>(`/training/presets`);
+
+export const fetchReproducibilitySnapshot = (runId: string) =>
+  req<{ training_run_id: string; snapshot_data: any; created_at: string }>(`/training-runs/${runId}/snapshot`);
+
+export const reRunFromSnapshot = (runId: string) =>
+  req<any>(`/training-runs/${runId}/re-run`, { method: 'POST' });
+
+export interface HPSearchData {
+  search_id: string;
+  project_id: string;
+  status: string;
+  completed_trials: number;
+  total_trials: number;
+  maximize_metric: string;
+  best_params?: Record<string, any>;
+  best_value?: number;
+  trials: { trial_id: number; params: Record<string, any>; value: number; epoch: number }[];
+}
+
+export const startHPSearch = (
+  projectId: string,
+  searchSpace: Record<string, any>,
+  nTrials = 10,
+  maximizeMetric = 'val/mAP50'
+) =>
+  req<HPSearchData>(`/projects/${projectId}/hp-searches`, {
+    method: 'POST',
+    body: JSON.stringify({ search_space: searchSpace, n_trials: nTrials, maximize_metric: maximizeMetric }),
+  });
+
+export const fetchHPSearchStatus = (searchId: string) =>
+  req<HPSearchData>(`/hp-searches/${searchId}/status`);

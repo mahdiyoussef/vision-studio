@@ -1,3 +1,5 @@
+import { apiJson as req } from '@/services/apiClient';
+
 import { apiJson } from '@/services/apiClient';
 
 export interface TransformStep {
@@ -56,3 +58,15 @@ export async function previewAugmentation(
     body: JSON.stringify({ pipeline_spec: pipelineSpec, sample_bbox: sampleBbox, media_id: mediaId }),
   });
 }
+
+export interface BatchAugmentationReport {
+  recipe_id: string; seed: number; total_samples: number; overall_survival_rate: number | null;
+  per_class: { class_id: string; name: string; original: number; surviving: number }[];
+  samples: {
+    media_id: string; filename: string; before_url?: string; after_url?: string; original_boxes: number;
+    surviving_boxes?: number; survival_rate?: number | null; error?: string;
+  }[];
+}
+
+export const batchPreviewAugmentation = (recipeId: string, sampleLimit = 8, seed = 0) =>
+  req<BatchAugmentationReport>(`/augmentation-recipes/${recipeId}/batch-preview?sample_limit=${sampleLimit}&seed=${seed}`, { method: 'POST' });
