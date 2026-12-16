@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import type { GeoJsonObject } from 'geojson';
 import type { GeoReference } from '@/features/geoai/api/geoApi';
-import { footprint, type GeoFeature } from './geoProjection';
+import { footprint, type GeoFeature } from '../lib/geoProjection';
 import 'leaflet/dist/leaflet.css';
 
 interface GeoMapProps {

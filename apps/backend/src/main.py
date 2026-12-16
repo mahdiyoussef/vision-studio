@@ -25,7 +25,7 @@ from apps.backend.src.modules.labeling.interface import cvat_router as cvat
 from apps.backend.src.modules.media.interface import imports_router as imports
 from apps.backend.src.modules.media.interface import coco_import_router as coco_import
 from apps.backend.src.modules.datasets.interface import dataset_doctor_router as dataset_doctor
-from apps.backend.src.modules.geoai.interface import router as geoai
+from apps.backend.src.modules.geoai.interface import geoai_router as geoai
 from apps.backend.src.modules.inference.interface import inference_jobs_router as inference_jobs
 
 

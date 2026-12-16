@@ -10,7 +10,7 @@ from rasterio.shutil import copy
 from rasterio.transform import Affine
 
 from apps.backend.src.config.settings import settings
-from apps.backend.src.modules.geoai.interface import router as geoai
+from apps.backend.src.modules.geoai.interface import geoai_router as geoai
 from apps.backend.tests.test_studio_features import _make_project
 
 COLLECTION = "sentinel-test"

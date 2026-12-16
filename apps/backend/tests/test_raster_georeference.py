@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw
 from rasterio.transform import Affine
 from rasterio.warp import transform
 
-from apps.backend.src.modules.geoai.interface import router as geoai
+from apps.backend.src.modules.geoai.interface import geoai_router as geoai
 from apps.backend.src.modules.geoai.infrastructure.raster_georeference import world_file_transform
 from apps.backend.tests.test_studio_features import _make_project
 

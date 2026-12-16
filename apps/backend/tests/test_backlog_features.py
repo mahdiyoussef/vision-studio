@@ -469,7 +469,7 @@ async def test_camera_fleet_diagnostics_masks_credentials(
 async def test_stac_raster_publish_preserves_source_lineage(
     db_session: AsyncSession, monkeypatch, tmp_path: Path,
 ):
-    import apps.backend.src.modules.geoai.interface.router as geoai_router
+    import apps.backend.src.modules.geoai.interface.geoai_router as geoai_router
     from types import SimpleNamespace
 
     monkeypatch.setattr(geoai_router, "STORAGE_DIR", str(tmp_path / "storage"))

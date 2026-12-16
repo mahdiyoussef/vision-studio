@@ -8,8 +8,8 @@ import { WorkspaceHeading } from '@/shared/components/WorkspaceHeading';
 import { GeoMap } from '@/features/geoai/components/GeoMap';
 import { RasterImportDialog, RasterMetadataDetails } from '@/features/geoai/components/RasterImportDialog';
 import { StacSearchDialog } from '@/features/geoai/components/StacSearchDialog';
-import { imageFeatureCollection, projectImageFeatures, type GeoFeature } from '@/features/geoai/components/geoProjection';
-import './geoAi.css';
+import { imageFeatureCollection, projectImageFeatures, type GeoFeature } from '@/features/geoai/lib/geoProjection';
+import './geo-ai.css';
 
 const boundsFields = [
   { key: 'west', min: -180, max: 180 },
