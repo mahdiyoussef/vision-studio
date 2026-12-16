@@ -5,7 +5,7 @@ import { createDatasetVersion } from '@/services/studioApi';
 import { WorkspaceHeading } from '@/shared/components/WorkspaceHeading';
 import { Button } from '@/shared/components/ui/button';
 import { downloadJson } from '@/shared/lib/downloadJson';
-import './datasetDoctor.css';
+import './dataset-doctor.css';
 
 interface Props {
   projectId?: string;
