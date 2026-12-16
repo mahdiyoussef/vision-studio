@@ -38,3 +38,8 @@
 !pyproject.toml
 !README.md
 /docs/
+!apps/
+!apps/backend/
+!apps/backend/**
+**/__pycache__/
+apps/backend/tests/

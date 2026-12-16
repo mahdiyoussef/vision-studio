@@ -16,3 +16,4 @@ class Project:
     calibration_profiles: List[CalibrationProfile] = field(default_factory=list)
     created_at: datetime = field(default_factory=datetime.utcnow)
     updated_at: datetime = field(default_factory=datetime.utcnow)
+    inference_settings: dict[str, float | bool] = field(default_factory=dict)

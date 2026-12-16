@@ -1,21 +1,21 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Project } from '@vision-studio/shared-types';
-import { Sidebar, navigationLabel, type NavItemKey } from './components/Sidebar';
-import { Header } from './components/Header';
-import { WorkspaceCommands } from './components/WorkspaceCommands';
-import { ProjectsView } from './views/ProjectsView';
-import { LabelingStudioView } from './views/LabelingStudioView';
-import { AugmentationStudioView } from './views/AugmentationStudioView';
-import { TrainingConsoleView } from './views/TrainingConsoleView';
-import { InferencePlaygroundView } from './views/InferencePlaygroundView';
-import { MLOpsView } from './views/MLOpsView';
-import { SettingsView } from './views/SettingsView';
-import { QuickStartView } from './views/QuickStartView';
-import { DatasetDoctorView } from './views/DatasetDoctorView';
-import { AppErrorBoundary } from './components/AppErrorBoundary';
-import { readTrainingDevice } from './api/desktopSettings';
+import { Sidebar, navigationLabel, type NavItemKey } from '@/shared/components/Sidebar';
+import { Header } from '@/shared/components/Header';
+import { WorkspaceCommands } from '@/shared/components/WorkspaceCommands';
+import { ProjectsView } from '@/features/projects/pages/ProjectsView';
+import { LabelingStudioView } from '@/features/labeling/pages/LabelingStudioView';
+import { AugmentationStudioView } from '@/features/augmentation/pages/AugmentationStudioView';
+import { TrainingConsoleView } from '@/features/training/pages/TrainingConsoleView';
+import { InferencePlaygroundView } from '@/features/inference/pages/InferencePlaygroundView';
+import { MLOpsView } from '@/features/mlops/pages/MLOpsView';
+import { SettingsView } from '@/features/settings/pages/SettingsView';
+import { QuickStartView } from '@/features/quick-start/pages/QuickStartView';
+import { DatasetDoctorView } from '@/features/datasets/pages/DatasetDoctorView';
+import { AppErrorBoundary } from '@/shared/components/AppErrorBoundary';
+import { readTrainingDevice } from '@/services/runtimeSettings';
 
-const GeoAiView = lazy(() => import('./views/GeoAiView').then((module) => ({ default: module.GeoAiView })));
+const GeoAiView = lazy(() => import('@/features/geoai/pages/GeoAiView').then((module) => ({ default: module.GeoAiView })));
 
 export function App() {
   const [activeTab, setActiveTab] = useState<NavItemKey>('projects');
@@ -23,6 +23,11 @@ export function App() {
   const [labelingTarget, setLabelingTarget] = useState<{ mediaId: string; annotationId?: string }>();
   const [trainingDevice, setTrainingDevice] = useState('auto');
   const [commandsOpen, setCommandsOpen] = useState(false);
+  const main = useRef<HTMLElement>(null);
+
+  useLayoutEffect(() => {
+    main.current?.scrollTo?.(0, 0);
+  }, [activeTab]);
 
   useEffect(() => {
     let active = true;
@@ -114,7 +119,7 @@ export function App() {
       <div className="shell-content">
         <Header title={navigationLabel(activeTab)} projectName={activeTab === 'projects' ? undefined : selectedProject?.name}
           onOpenCommands={() => setCommandsOpen(true)} />
-        <main id="workspace-main" className="shell-main" tabIndex={-1}>
+        <main id="workspace-main" className="shell-main" tabIndex={-1} ref={main}>
           <AppErrorBoundary key={`${activeTab}:${selectedProject?.id ?? ''}`}>{renderContent()}</AppErrorBoundary>
         </main>
       </div>

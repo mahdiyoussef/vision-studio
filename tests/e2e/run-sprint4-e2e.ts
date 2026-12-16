@@ -29,7 +29,7 @@ async function runSprint4E2ETest() {
   killPorts();
 
   console.log('[Sprint 4 E2E] Starting FastAPI backend process...');
-  const apiProc = spawn('.venv/bin/python3', ['-m', 'uvicorn', 'services.api.main:app', '--port', '8000'], {
+  const apiProc = spawn('.venv/bin/python3', ['-m', 'uvicorn', 'apps.backend.src.main:app', '--port', '8000'], {
     env: { ...process.env, PYTHONPATH: '.' },
   });
   apiProc.stdout?.on('data', (d) => console.log(`[API stdout]: ${d.toString().trim()}`));

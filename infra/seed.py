@@ -5,8 +5,8 @@ import sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from sqlalchemy.future import select
-from services.api.database import async_session_maker, engine
-from services.api.models import Base, User, Project, ProjectClass
+from apps.backend.src.database.session import Base, async_session_maker, engine
+from apps.backend.src.shared.models import Project, ProjectClass, User
 
 
 async def seed_data():

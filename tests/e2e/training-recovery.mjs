@@ -19,7 +19,7 @@ async function startBackend() {
   log = '';
   trainingLog = '';
   backend = spawn(python, [
-    '-m', 'uvicorn', 'services.api.main:app', '--host', '127.0.0.1', '--port', '0',
+    '-m', 'uvicorn', 'apps.backend.src.main:app', '--host', '127.0.0.1', '--port', '0',
   ], {
     cwd: workspace,
     env: {

@@ -1,4 +1,6 @@
+import uuid
 from collections.abc import Callable
+from math import isfinite
 from pathlib import Path
 from typing import Any, List
 
@@ -6,6 +8,8 @@ import numpy as np
 
 from vision_studio.domain.entities.detection import Detection
 from vision_studio.domain.ports.model_port import IModelAdapter, ModelInfo
+from vision_studio.domain.value_objects.bounding_box import BoundingBox
+from vision_studio.domain.value_objects.class_label import ClassLabel
 
 YOLO: Callable[[str], Any] | None
 try:
@@ -35,9 +39,22 @@ class YOLOAdapter(IModelAdapter):
         if self._model is None:
             raise RuntimeError("Model is not loaded. Call load() first.")
 
-        self._model.predict(frame, conf=conf_threshold, verbose=False)
-        # Legacy adapter does not yet map Ultralytics results to domain detections.
-        return []
+        results = self._model.predict(frame, conf=conf_threshold, verbose=False)
+        if len(results) != 1 or results[0].boxes is None:
+            raise RuntimeError("The configured model did not return object detections.")
+        result = results[0]
+        detections = []
+        for box in result.boxes:
+            x1, y1, x2, y2 = map(float, box.xyxy[0].tolist())
+            confidence = float(box.conf.item())
+            class_id = int(box.cls.item())
+            if not all(map(isfinite, (x1, y1, x2, y2, confidence))) or not 0 <= confidence <= 1 or x1 >= x2 or y1 >= y2:
+                raise RuntimeError("The model returned an invalid detection.")
+            detections.append(Detection(
+                id=str(uuid.uuid4()), session_id="", class_label=ClassLabel(class_id, result.names[class_id]),
+                confidence=confidence, bounding_box=BoundingBox(x1, y1, x2 - x1, y2 - y1),
+            ))
+        return detections
 
     def get_info(self) -> ModelInfo:
         return ModelInfo(

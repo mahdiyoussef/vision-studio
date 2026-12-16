@@ -1,35 +1,29 @@
-import uuid
-from datetime import datetime
-from typing import Any, Dict, Optional
+from collections.abc import Callable
+from datetime import datetime, timezone
+from pathlib import Path
 
 import numpy as np
 
 from vision_studio.application.dtos.inference_dto import (
+    LOW_CONFIDENCE_THRESHOLD,
     DetectionDTO,
     InferenceResultDTO,
 )
-from vision_studio.domain.entities.detection import BoundingBox, Detection
 from vision_studio.domain.entities.inspection_session import InspectionSession
-from vision_studio.domain.entities.measurement import Measurement
+from vision_studio.domain.ports.model_port import IModelAdapter
 from vision_studio.domain.ports.repositories import (
     IDetectionRepository,
     IMeasurementRepository,
     IProjectRepository,
     ISessionRepository,
 )
-from vision_studio.domain.value_objects.class_label import ClassLabel
-
-# Import the actual service (or an interface if following strict port pattern)
 from vision_studio.infrastructure.ml.active_learning_service import (
     ActiveLearningService,
 )
 
 
 class RunInferenceUseCase:
-    """
-    Orchestrates the process of applying an ML model to an image,
-    extracting measurements, and returning the DTO.
-    """
+    """Run the configured model and record one real observation on success."""
 
     def __init__(
         self,
@@ -37,8 +31,10 @@ class RunInferenceUseCase:
         session_repo: ISessionRepository,
         detection_repo: IDetectionRepository,
         measurement_repo: IMeasurementRepository,
-        model_registry: Dict[str, Any],
-        active_learning: Optional[ActiveLearningService] = None
+        model_registry: dict[str, Callable[[], IModelAdapter]],
+        active_learning: ActiveLearningService | None = None,
+        record_observation: Callable[[str, InferenceResultDTO, str | None, bool], None] | None = None,
+        model_directory: str | Path = "data/models",
     ):
         self.project_repo = project_repo
         self.session_repo = session_repo
@@ -46,69 +42,59 @@ class RunInferenceUseCase:
         self.measurement_repo = measurement_repo
         self.model_registry = model_registry
         self.active_learning = active_learning
+        self.record_observation = record_observation
+        self.model_directory = Path(model_directory).resolve()
+        self._loaded_model: tuple[tuple[str, Path], IModelAdapter] | None = None
 
-    def execute(self, project_id: str, session_id: str, frame: np.ndarray) -> InferenceResultDTO:
+    def execute(
+        self, project_id: str, session_id: str, frame: np.ndarray, experiment_id: str | None = None,
+    ) -> InferenceResultDTO:
         project = self.project_repo.get_by_id(project_id)
         if not project:
             raise ValueError(f"Project {project_id} not found.")
-
-        session = self.session_repo.get_by_id(session_id)
-        if not session:
-            session = InspectionSession(
-                id=session_id,
-                project_id=project_id,
-            )
-            self.session_repo.create(session)
-
         model_type = project.domain_config.model_type
-        if model_type not in self.model_registry:
-            raise ValueError(f"Model type '{model_type}' not found in registry.")
+        adapter_factory = self.model_registry.get(model_type)
+        if adapter_factory is None:
+            raise ValueError(f"Model type '{model_type}' is unavailable in the web runtime.")
 
-        self.model_registry[model_type]()
+        configured = project.domain_config.model_weights_path
+        weights = (self.model_directory / configured).resolve() if isinstance(configured, str) and configured else None
+        if weights is None or not weights.is_relative_to(self.model_directory) or weights.suffix.lower() != ".pt" or not weights.is_file():
+            raise ValueError("Configure a local YOLO weights file in the server model directory before running inference.")
 
-        # 3. Predict
-        # For demonstration, we use mocked detections, but in real life it calls:
-        # detections = model_adapter.predict(frame, conf_threshold=0.25)
-
-        detections = [
-            Detection(
-                id=str(uuid.uuid4()),
-                session_id=session_id,
-                class_label=ClassLabel(class_id=0, name="stator"),
-                confidence=0.55,  # Intentionally low to trigger active learning
-                bounding_box=BoundingBox(0, 0, 100, 100),
-                contour=None,
-                timestamp=datetime.utcnow()
-            )
-        ]
-
-        # 4. Measure
-        measurements: list[Measurement] = []
-
-        # 5. Save Detections and Measurements
+        key = (model_type, weights)
+        if not self._loaded_model or self._loaded_model[0] != key:
+            adapter = adapter_factory()
+            adapter.load(weights, device="cpu")
+            self._loaded_model = (key, adapter)
+        settings = project.inference_settings
+        detections = self._loaded_model[1].predict(frame, float(settings.get("confidenceThreshold", 0.25)))
+        for detection in detections:
+            detection.session_id = session_id
+        if self.session_repo.get_by_id(session_id) is None:
+            self.session_repo.create(InspectionSession(id=session_id, project_id=project_id))
         self.detection_repo.save_batch(detections)
-        self.measurement_repo.save_batch(measurements)
-
-        # 6. Active Learning (MLOps)
-        # If any detection confidence < 0.6, upload frame to Azure for review
-        if self.active_learning:
-            self.active_learning.collect_if_uncertain(frame, detections, threshold=0.6)
-
-        # 7. Map to DTO
-        return InferenceResultDTO(
+        self.measurement_repo.save_batch([])
+        queued = bool(self.active_learning and settings.get("activeLearningEnabled", True) and self.active_learning.collect_if_uncertain(
+            frame, detections, threshold=float(settings.get("uncertaintyThreshold", LOW_CONFIDENCE_THRESHOLD)),
+        ))
+        result = InferenceResultDTO(
             session_id=session_id,
             detections=[
                 DetectionDTO(
-                    id=d.id,
-                    class_name=d.class_label.name,
-                    confidence=d.confidence,
-                    bbox_x=d.bounding_box.x,
-                    bbox_y=d.bounding_box.y,
-                    bbox_w=d.bounding_box.w,
-                    bbox_h=d.bounding_box.h,
+                    id=detection.id,
+                    class_name=detection.class_label.name,
+                    confidence=detection.confidence,
+                    bbox_x=detection.bounding_box.x,
+                    bbox_y=detection.bounding_box.y,
+                    bbox_w=detection.bounding_box.w,
+                    bbox_h=detection.bounding_box.h,
                 )
-                for d in detections
+                for detection in detections
             ],
             measurements=[],
-            timestamp=datetime.utcnow()
+            timestamp=datetime.now(timezone.utc),
         )
+        if self.record_observation is not None:
+            self.record_observation(project_id, result, experiment_id, queued)
+        return result

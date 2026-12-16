@@ -23,7 +23,7 @@ try {
   await renderer.listen();
   const frontend = `http://127.0.0.1:${renderer.httpServer.address().port}`;
   backend = spawn(process.env.VISIONSTUDIO_PYTHON ?? join(root, '.venv/bin/python'), [
-    '-m', 'uvicorn', 'services.api.main:app', '--host', '127.0.0.1', '--port', '0',
+    '-m', 'uvicorn', 'apps.backend.src.main:app', '--host', '127.0.0.1', '--port', '0',
   ], {
     cwd: workspace,
     env: {
@@ -71,9 +71,9 @@ try {
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
   // Forward the renderer's configured API origin to the test-owned ephemeral server.
-  await page.route('http://127.0.0.1:8000/**', async (route) => {
+  await page.route(`${frontend}/api/**`, async (route) => {
     const url = new URL(route.request().url());
-    await route.fulfill({ response: await route.fetch({ url: `${endpoint}${url.pathname}${url.search}` }) });
+    await route.fulfill({ response: await route.fetch({ url: `${endpoint}${url.pathname.slice('/api'.length)}${url.search}` }) });
   });
   await page.goto(frontend);
   await page.getByRole('button', { name: 'Open Workspace' }).press('Enter');

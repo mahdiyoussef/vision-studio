@@ -41,9 +41,9 @@ dev: ## Run both Backend and Frontend locally without Docker
 	./scripts/start_dev.sh
 
 .PHONY: api-dev
-api-dev: ## Run Flask API locally with auto-reload (no Docker)
-	./venv/bin/python src/vision_studio/presentation/api/app.py
+api-dev: ## Run Studio API locally with auto-reload (no Docker)
+	npm run dev:api
 
 .PHONY: ui-dev
 ui-dev: ## Run Vite frontend locally (no Docker)
-	npm --prefix frontend run dev
+	npm run dev:frontend

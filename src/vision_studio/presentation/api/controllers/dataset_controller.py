@@ -22,7 +22,6 @@ dataset_use_cases = DatasetUseCases(kaggle_adapter, yolo_transformer)
 
 def _download_task(slug, dest_path, credentials, job_id):
     job_manager.update_job(job_id, progress=10, message="Authenticating with Kaggle...")
-    # Because downloading blocks, we simulate progress steps
     job_manager.update_job(job_id, progress=30, message="Downloading dataset archive...")
     schema = dataset_use_cases.ingest_dataset(slug, dest_path, credentials)
     job_manager.update_job(job_id, progress=90, message="Extracting and indexing...")
@@ -49,8 +48,6 @@ def pull_kaggle_dataset():
 
 def _wrangle_task(source_dir, dest_dir, column_mapping, splits, project_use_case, project_id, job_id):
     job_manager.update_job(job_id, progress=20, message="Validating schema and parsing columns...")
-    # Artificial small delay to let UI show progress
-    time.sleep(1)
     job_manager.update_job(job_id, progress=50, message="Processing bounding boxes and moving images...")
     config_path = dataset_use_cases.wrangle_dataset(source_dir, dest_dir, column_mapping, splits)
     job_manager.update_job(job_id, progress=85, message="Writing YOLO YAML config...")

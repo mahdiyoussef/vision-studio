@@ -29,7 +29,7 @@ async function runSmokeTest() {
   killPorts();
   console.log('[E2E Smoke Test] Starting backend process...');
 
-  const apiProc = spawn('.venv/bin/python3', ['-m', 'uvicorn', 'services.api.main:app', '--port', '8000'], {
+  const apiProc = spawn('.venv/bin/python3', ['-m', 'uvicorn', 'apps.backend.src.main:app', '--port', '8000'], {
     env: { ...process.env, PYTHONPATH: '.' },
   });
 

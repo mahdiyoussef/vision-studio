@@ -1,4 +1,7 @@
 import { defineConfig } from '@playwright/test';
+import { resolve } from 'node:path';
+
+const root = resolve(__dirname, '..');
 
 export default defineConfig({
   testDir: './e2e',
@@ -8,34 +11,31 @@ export default defineConfig({
   workers: process.env.CI ? 1 : undefined,
   reporter: 'html',
   use: {
-    channel: 'chrome',
     baseURL: 'http://127.0.0.1:5173',
     trace: 'on-first-retry',
     viewport: { width: 1360, height: 900 },
-    launchOptions: {
-      executablePath: '/usr/bin/google-chrome',
-      args: ['--no-sandbox', '--disable-setuid-sandbox', '--headless=new'],
-    },
   },
   webServer: [
     {
-      command: 'PYTHONPATH=. .venv/bin/python3 -m uvicorn services.api.main:app --port 8000',
-      port: 8000,
+      command: 'npm run dev:api',
+      cwd: root,
+      url: 'http://127.0.0.1:8000/health',
       reuseExistingServer: !process.env.CI,
-      timeout: 15000,
+      timeout: 60000,
     },
     {
-      command: 'npm --prefix apps/frontend run dev',
-      port: 5173,
+      command: 'npm run dev --workspace @vision-studio/frontend -- --strictPort',
+      cwd: root,
+      url: 'http://127.0.0.1:5173',
       reuseExistingServer: !process.env.CI,
-      timeout: 15000,
+      timeout: 60000,
     },
   ],
   projects: [
     {
-      name: 'chrome',
+      name: 'chromium',
       use: {
-        channel: 'chrome',
+        browserName: 'chromium',
       },
     },
   ],

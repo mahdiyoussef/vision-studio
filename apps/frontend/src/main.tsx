@@ -1,7 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
-import { AppErrorBoundary, UnhandledOperationNotice } from './components/AppErrorBoundary';
+import { AppErrorBoundary, UnhandledOperationNotice } from '@/shared/components/AppErrorBoundary';
 import plexSans from './assets/plex-sans.woff2?inline';
 import plexMono from './assets/plex-mono.woff2?inline';
 import './index.css';
