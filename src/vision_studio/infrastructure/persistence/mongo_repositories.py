@@ -1,7 +1,9 @@
 from datetime import datetime
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from pymongo import MongoClient
+from pymongo.collection import Collection
+from pymongo.database import Database
 
 from vision_studio.domain.entities.detection import Detection
 from vision_studio.domain.entities.domain_config import (
@@ -25,10 +27,10 @@ from vision_studio.domain.value_objects.tolerance import ToleranceBand
 class MongoProjectRepository(IProjectRepository):
 
     def __init__(self, db=None, connection_string: Optional[str] = None, db_name: str = "vision_studio"):
-        self.db = db if db is not None else MongoClient(
+        self.db: Database[dict[str, Any]] = db if db is not None else MongoClient(
             connection_string or "mongodb://localhost:27017", serverSelectionTimeoutMS=1500
         )[db_name]
-        self.collection = self.db["projects"]
+        self.collection: Collection[dict[str, Any]] = self.db["projects"]
 
     def save(self, project: Project) -> None:
         config = project.domain_config
