@@ -2,7 +2,6 @@ import asyncio
 import math
 from hashlib import sha256
 from pathlib import Path
-from typing import List
 
 from apps.backend.src.database.session import get_db
 from apps.backend.src.modules.mlops.application.model_evaluation import (
@@ -115,7 +114,7 @@ def verified_artifact(run):
         raise HTTPException(status_code=409, detail=str(error)) from error
 
 
-@router.get("/projects/{project_id}/models", response_model=List[ModelVersionResponse])
+@router.get("/projects/{project_id}/models", response_model=list[ModelVersionResponse])
 async def list_models(project_id: str, db: AsyncSession = Depends(get_db)):
     res = await db.execute(select(ModelVersion).where(ModelVersion.project_id == project_id).order_by(ModelVersion.version.desc()))
     rows = res.scalars().all()
@@ -400,7 +399,7 @@ async def create_ensemble(project_id: str, body: EnsembleCreate, db: AsyncSessio
     return EnsembleResponse.model_validate(ensemble)
 
 
-@router.get("/projects/{project_id}/ensembles", response_model=List[EnsembleResponse])
+@router.get("/projects/{project_id}/ensembles", response_model=list[EnsembleResponse])
 async def list_ensembles(project_id: str, db: AsyncSession = Depends(get_db)):
     """Lists all ensembles configured for a project."""
     res = await db.execute(select(EnsembleRecord).where(EnsembleRecord.project_id == project_id).order_by(EnsembleRecord.created_at.desc()))

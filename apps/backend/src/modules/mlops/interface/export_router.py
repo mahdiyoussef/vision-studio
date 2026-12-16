@@ -1,4 +1,3 @@
-from typing import List
 
 from apps.backend.src.database.session import get_db
 from apps.backend.src.shared.models import (
@@ -16,7 +15,7 @@ from sqlalchemy.future import select
 router = APIRouter(tags=["Model Registry"])
 
 
-@router.get("/models/edge-presets", response_model=List[EdgePresetResponse])
+@router.get("/models/edge-presets", response_model=list[EdgePresetResponse])
 async def list_edge_presets():
     """Returns available target hardware presets (Jetson Orin, Coral TPU, OpenVINO, ONNX)."""
     from apps.backend.src.modules.mlops.application.edge_export_service import EdgeExportService

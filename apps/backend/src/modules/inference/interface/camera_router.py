@@ -2,7 +2,6 @@ import asyncio
 import os
 import uuid
 from pathlib import Path
-from typing import List
 
 from apps.backend.src.database.session import get_db
 from apps.backend.src.modules.media.application.image_ingestion import (
@@ -73,7 +72,7 @@ async def create_camera(
     )
 
 
-@router.get("/projects/{project_id}/cameras", response_model=List[CameraResponse])
+@router.get("/projects/{project_id}/cameras", response_model=list[CameraResponse])
 async def list_cameras(project_id: str, db: AsyncSession = Depends(get_db)):
     """Lists all IP/RTSP cameras configured for a project."""
     from apps.backend.src.shared.models import CameraRecord

@@ -1,8 +1,7 @@
+from apps.backend.src.shared.models import MediaAsset, Project
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
-
-from apps.backend.src.shared.models import MediaAsset, Project
 
 
 async def load_health_inputs(project_id: str, db: AsyncSession):

@@ -1,4 +1,3 @@
-from typing import List
 
 from apps.backend.src.database.session import get_db
 from apps.backend.src.modules.labeling.application.annotation_revision import annotation_revision
@@ -110,7 +109,7 @@ async def get_media_review(project_id: str, media_id: str, db: AsyncSession = De
     return _review_response(media, review, decision)
 
 
-@router.get("/projects/{project_id}/media/{media_id}/review/history", response_model=List[ReviewDecisionResponse])
+@router.get("/projects/{project_id}/media/{media_id}/review/history", response_model=list[ReviewDecisionResponse])
 async def get_media_review_history(project_id: str, media_id: str, db: AsyncSession = Depends(get_db)):
     media = await db.get(MediaAsset, media_id)
     if not media or media.project_id != project_id:

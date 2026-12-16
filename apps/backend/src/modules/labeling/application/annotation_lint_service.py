@@ -1,15 +1,23 @@
 import asyncio
-from typing import Any, Dict
+from typing import Any
 
+from apps.backend.src.modules.labeling.domain.annotation_linter import (
+    RULE_VERSION,
+    compute_box_iou,
+    geometry_signature,
+    lint_single_annotation,
+)
+from apps.backend.src.modules.labeling.domain.annotation_state import OBJECT_SHAPES
+from apps.backend.src.modules.labeling.infrastructure.annotation_lint_storage import (
+    find_near_duplicates,
+    load_lint_inputs,
+    prepare_lint_flags,
+)
+from apps.backend.src.shared.models import Annotation, LintFlagRecord
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.backend.src.shared.models import Annotation, LintFlagRecord
-from apps.backend.src.modules.labeling.domain.annotation_linter import RULE_VERSION, compute_box_iou, geometry_signature, lint_single_annotation
-from apps.backend.src.modules.labeling.domain.annotation_state import OBJECT_SHAPES
-from apps.backend.src.modules.labeling.infrastructure.annotation_lint_storage import find_near_duplicates, load_lint_inputs, prepare_lint_flags
 
-
-async def run_project_linter(project_id: str, db: AsyncSession) -> Dict[str, Any]:
+async def run_project_linter(project_id: str, db: AsyncSession) -> dict[str, Any]:
     task_type, media_list, geo_refs, geo_metadata = await load_lint_inputs(project_id, db)
     similar = await asyncio.to_thread(find_near_duplicates, media_list)
     dismissed = await prepare_lint_flags(project_id, db)

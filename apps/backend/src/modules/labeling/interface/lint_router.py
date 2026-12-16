@@ -1,11 +1,10 @@
+from apps.backend.src.database.session import get_db
+from apps.backend.src.modules.labeling.application.annotation_lint_service import run_project_linter
+from apps.backend.src.shared.models import LintFlagRecord, Project
+from apps.backend.src.shared.schemas import LintDismissal, LintFlagResponse, LintReportResponse
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from apps.backend.src.database.session import get_db
-from apps.backend.src.shared.models import LintFlagRecord, Project
-from apps.backend.src.shared.schemas import LintDismissal, LintFlagResponse, LintReportResponse
-from apps.backend.src.modules.labeling.application.annotation_lint_service import run_project_linter
 
 router = APIRouter(tags=["Dataset Health & Linting"])
 

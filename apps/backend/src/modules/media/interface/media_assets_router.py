@@ -2,7 +2,7 @@ import asyncio
 import os
 import uuid
 from pathlib import Path
-from typing import Annotated, List
+from typing import Annotated
 
 from apps.backend.src.database.session import get_db
 from apps.backend.src.modules.labeling.infrastructure.annotation_state_queries import (
@@ -49,7 +49,7 @@ router = APIRouter(tags=["Media & Annotations"])
 @router.post("/projects/{project_id}/media", response_model=BulkUploadReport)
 async def bulk_upload_media(
     project_id: str,
-    files: Annotated[List[UploadFile], File(min_length=1, max_length=MAX_FILES)],
+    files: Annotated[list[UploadFile], File(min_length=1, max_length=MAX_FILES)],
     db: AsyncSession = Depends(get_db)
 ):
     stmt = select(Project).where(Project.id == project_id)
@@ -140,7 +140,7 @@ async def bulk_upload_media(
     )
 
 
-@router.get("/projects/{project_id}/media", response_model=List[MediaAssetResponse])
+@router.get("/projects/{project_id}/media", response_model=list[MediaAssetResponse])
 async def list_project_media(project_id: str, db: AsyncSession = Depends(get_db)):
     stmt = (
         select(MediaAsset)

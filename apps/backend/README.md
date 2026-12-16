@@ -12,7 +12,9 @@ FastAPI + SQLAlchemy (async) + SQLite service organized by Domain-Driven Design 
   - `domain/` — Domain rules, state invariants, and pure geometry/validation logic.
   - `application/` — Use cases and orchestration services.
   - `infrastructure/` — External integrations (ML runners, Optuna, CVAT, STAC, rasterio, cameras).
-  - `interface/` — FastAPI `APIRouter` endpoints.
+  - `interface/` — FastAPI routers. Media and MLOps compose routers from the modules that own each endpoint.
+
+Place reusable prediction, storage, annotation, or dataset operations in the owning module. Route handlers call those operations through their application or infrastructure entry points. Schema compatibility and migration setup remain in `src/database` and `infra`. See the [architecture guide](../../docs/architecture.md).
 - `tests/` — Pytest unit and integration test suites.
 
 ## Commands

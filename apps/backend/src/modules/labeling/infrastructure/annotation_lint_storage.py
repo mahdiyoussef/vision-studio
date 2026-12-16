@@ -1,12 +1,10 @@
-import hashlib
 from collections import defaultdict
 
+from apps.backend.src.modules.labeling.domain.annotation_linter import RULE_VERSION
+from apps.backend.src.shared.models import LintFlagRecord, MediaAsset, MediaGeoReference, Project
 from PIL import Image, ImageOps
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from apps.backend.src.shared.models import LintFlagRecord, MediaAsset, MediaGeoReference, Project
-from apps.backend.src.modules.labeling.domain.annotation_linter import RULE_VERSION
 
 
 def find_near_duplicates(media_list: list[MediaAsset]) -> list[dict]:

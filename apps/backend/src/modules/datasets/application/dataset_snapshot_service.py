@@ -6,13 +6,23 @@ from collections import defaultdict
 from pathlib import Path
 
 import yaml
-
 from apps.backend.src.modules.datasets.application.export_service import format_yolo_box
 from apps.backend.src.modules.datasets.domain.frozen_dataset import (
-    FORMAT, IMAGE_SUFFIXES, TASK_DETECTION, TASK_SEGMENTATION, _capture_groups, _split_group_counts,
-    format_yolo_seg, normalize_task_type, polygon_to_points, validate_training_snapshot,
+    FORMAT,
+    IMAGE_SUFFIXES,
+    TASK_DETECTION,
+    TASK_SEGMENTATION,
+    _capture_groups,
+    _split_group_counts,
+    format_yolo_seg,
+    normalize_task_type,
+    polygon_to_points,
+    validate_training_snapshot,
 )
-from apps.backend.src.modules.datasets.infrastructure.snapshot_storage import copy_hash, preserve_image
+from apps.backend.src.modules.datasets.infrastructure.snapshot_storage import (
+    copy_hash,
+    preserve_image,
+)
 
 
 def freeze_dataset(coco: dict, train_ratio: float, blobs: Path, holdout_ratio: float = 0.0) -> dict:
@@ -50,8 +60,10 @@ def freeze_dataset(coco: dict, train_ratio: float, blobs: Path, holdout_ratio: f
 
 def _augment_training_image(location: Path, annotations: list[dict], checksum: str, recipe: dict):
     import numpy as np
+    from apps.backend.src.modules.augmentation.application.augmentation_service import (
+        build_albumentations_pipeline,
+    )
     from PIL import Image
-    from apps.backend.src.modules.augmentation.application.augmentation_service import build_albumentations_pipeline
 
     seed_key = f"{recipe['seed']}:{checksum}".encode()
     seed = int.from_bytes(hashlib.sha256(seed_key).digest()[:4], "big")

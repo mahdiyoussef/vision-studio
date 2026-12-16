@@ -1,9 +1,9 @@
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from apps.backend.src.shared.models import MediaAsset
-
 from apps.backend.src.modules.labeling.application.annotation_revision import annotation_revision
-from apps.backend.src.modules.labeling.infrastructure.annotation_state_queries import latest_review_decisions
+from apps.backend.src.modules.labeling.infrastructure.annotation_state_queries import (
+    latest_review_decisions,
+)
+from apps.backend.src.shared.models import MediaAsset
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 async def training_media(project_media: list[MediaAsset], project_id: str, db: AsyncSession) -> list[MediaAsset]:

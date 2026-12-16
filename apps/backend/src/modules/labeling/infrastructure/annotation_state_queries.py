@@ -1,7 +1,6 @@
+from apps.backend.src.shared.models import Annotation, AnnotationReviewDecision, MediaAsset
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from apps.backend.src.shared.models import Annotation, AnnotationReviewDecision, MediaAsset
 
 
 async def lock_annotation_image(media_id: str, db: AsyncSession) -> MediaAsset | None:

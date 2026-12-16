@@ -1,4 +1,3 @@
-from typing import List
 
 from apps.backend.src.database.session import get_db
 from apps.backend.src.shared.models import (
@@ -41,7 +40,7 @@ async def infer_ensemble(ensemble_id: str, media_id: str, db: AsyncSession = Dep
     start_t = time.perf_counter()
     cmap, default_id = await project_class_map(ens.project_id, db)
 
-    model_preds: List[List[dict]] = []
+    model_preds: list[list[dict]] = []
     for mv_id in ens.model_version_ids:
         ckpt, _, _, _ = await resolve_checkpoint(ens.project_id, mv_id, None, db)
         dets, _ = await predict(media.file_path, ckpt, cmap, default_id)

@@ -1,6 +1,6 @@
 import json
 import uuid
-from typing import Annotated, List
+from typing import Annotated
 from xml.etree.ElementTree import ParseError
 
 from apps.backend.src.database.session import get_db
@@ -51,17 +51,17 @@ assist_router = APIRouter(tags=["Media & Annotations"])
 agreement_router = APIRouter(tags=["Media & Annotations"])
 
 
-@router.get("/media/{media_id}/annotations", response_model=List[AnnotationResponse])
+@router.get("/media/{media_id}/annotations", response_model=list[AnnotationResponse])
 async def get_media_annotations(media_id: str, response: Response, db: AsyncSession = Depends(get_db)):
     rows = await annotation_rows(media_id, db)
     response.headers["ETag"] = annotation_revision(rows)
     return rows
 
 
-@router.post("/media/{media_id}/annotations", response_model=List[AnnotationResponse])
+@router.post("/media/{media_id}/annotations", response_model=list[AnnotationResponse])
 async def save_media_annotations(
     media_id: str,
-    annotations_in: Annotated[List[AnnotationSave], Body(max_length=3000)],
+    annotations_in: Annotated[list[AnnotationSave], Body(max_length=3000)],
     response: Response,
     db: AsyncSession = Depends(get_db),
     if_match: str | None = Header(default=None),

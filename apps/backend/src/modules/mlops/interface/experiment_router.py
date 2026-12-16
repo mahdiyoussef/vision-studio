@@ -1,4 +1,3 @@
-from typing import List
 
 from apps.backend.src.database.session import get_db
 from apps.backend.src.modules.mlops.application.model_evaluation import (
@@ -125,7 +124,7 @@ async def evaluate_project_drift(
 
 # --- F18: Custom Model Adapter Plugins ---
 
-@router.get("/plugins", response_model=List[PluginInfoResponse])
+@router.get("/plugins", response_model=list[PluginInfoResponse])
 async def list_model_plugins():
     """Lists registered custom model plugins (e.g. RT-DETR, custom detectors)."""
     from apps.backend.src.modules.system.application.plugin_adapter_service import plugin_manager

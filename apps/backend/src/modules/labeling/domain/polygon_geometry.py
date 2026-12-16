@@ -1,7 +1,6 @@
-from typing import List
 
 
-def is_polygon_self_intersecting(points: List[List[float]]) -> bool:
+def is_polygon_self_intersecting(points: list[list[float]]) -> bool:
     """Checks if a 2D polygon has self-intersecting line segments."""
     if len(points) < 4:
         return False
