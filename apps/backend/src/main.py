@@ -12,7 +12,7 @@ from apps.backend.src.shared.errors import RequestErrors, http_exception, valida
 from apps.backend.src.modules.training.application.training_service import training_queue
 from apps.backend.src.modules.projects.interface import router as projects
 from apps.backend.src.modules.media.interface import media_router as media
-from apps.backend.src.modules.augmentation.interface import router as augmentation
+from apps.backend.src.modules.augmentation.interface import augmentation_router as augmentation
 from apps.backend.src.modules.training.interface import router as training
 from apps.backend.src.modules.datasets.interface import datasets_router as datasets
 from apps.backend.src.modules.mlops.interface import router as registry
