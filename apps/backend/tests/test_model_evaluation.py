@@ -10,7 +10,8 @@ from apps.backend.src.shared.models import DatasetVersion, TrainingRun
 from apps.backend.src.modules.datasets.interface import exports_router as export_routes
 from apps.backend.src.modules.datasets.application import dataset_version_service
 from apps.backend.src.modules.mlops.application import model_evaluation
-from apps.backend.src.modules.datasets.domain.frozen_dataset import freeze_dataset, manifest_hash, materialize_training_snapshot
+from apps.backend.src.modules.datasets.application.dataset_snapshot_service import freeze_dataset, materialize_training_snapshot
+from apps.backend.src.modules.datasets.domain.frozen_dataset import manifest_hash
 from apps.backend.src.modules.training.infrastructure.ml_execution import MLUnavailable
 from apps.backend.src.modules.mlops.application.model_evaluation import Detection, box, checksum, summarize_detections
 from test_studio_features import _make_project

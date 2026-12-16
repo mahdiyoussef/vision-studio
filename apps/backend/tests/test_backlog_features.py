@@ -18,13 +18,8 @@ from apps.backend.src.shared.models import (
     Project,
 )
 from apps.backend.src.modules.datasets.application.active_learning_service import ActiveLearningService
-from apps.backend.src.modules.datasets.domain.frozen_dataset import (
-    format_yolo_seg,
-    freeze_dataset,
-    manifest_hash,
-    materialize_training_snapshot,
-    polygon_to_points,
-)
+from apps.backend.src.modules.datasets.domain.frozen_dataset import format_yolo_seg, manifest_hash, polygon_to_points
+from apps.backend.src.modules.datasets.application.dataset_snapshot_service import freeze_dataset, materialize_training_snapshot
 from apps.backend.src.modules.inference.infrastructure.local_embedding_service import (
     EMBEDDING_MODEL_VERSION,
     LocalEmbeddingService,

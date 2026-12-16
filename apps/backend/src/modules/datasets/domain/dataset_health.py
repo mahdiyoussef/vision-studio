@@ -1,27 +1,7 @@
-"""Dataset health analytics: class balance, bbox outliers, duplicates, leakage."""
+"""Compute dataset health from the supplied catalog and image hashes."""
+
 from collections import Counter
 from typing import Dict, List
-from PIL import Image
-
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
-from sqlalchemy.orm import selectinload
-
-from apps.backend.src.shared.models import Project, MediaAsset
-
-
-def difference_hash(image_path: str, hash_size: int = 8) -> str | None:
-    try:
-        with Image.open(image_path).convert("L").resize((hash_size + 1, hash_size), Image.BILINEAR) as img:
-            px = img.load()
-            w, h = img.size
-            bits = []
-            for y in range(h):
-                for x in range(hash_size):
-                    bits.append("1" if px[x, y] > px[x + 1, y] else "0")
-            return hex(int("".join(bits), 2))[2:].zfill(16)
-    except Exception:
-        return None
 
 
 def _hamming(a: str, b: str) -> int:
@@ -31,20 +11,8 @@ def _hamming(a: str, b: str) -> int:
         return 999
 
 
-async def compute_health(project_id: str, db: AsyncSession) -> dict:
-    proj_stmt = select(Project).where(Project.id == project_id).options(selectinload(Project.classes))
-    project = (await db.execute(proj_stmt)).scalars().first()
-    if not project:
-        raise ValueError("Project not found")
-    media_stmt = (
-        select(MediaAsset)
-        .where(MediaAsset.project_id == project_id)
-        .options(selectinload(MediaAsset.annotations))
-        .order_by(MediaAsset.created_at.desc())
-    )
-    media_list = (await db.execute(media_stmt)).scalars().all()
-
-    class_names = {c.id: c.name for c in project.classes}
+def build_health_report(classes, media_list, image_hash) -> dict:
+    class_names = {c.id: c.name for c in classes}
     dist: Counter = Counter()
     areas: List[float] = []
     heatmap = [[0] * 20 for _ in range(20)]
@@ -65,7 +33,7 @@ async def compute_health(project_id: str, db: AsyncSession) -> dict:
 
     named_dist = {class_names.get(k, k): v for k, v in dist.items()}
     # include zero-count classes
-    for c in project.classes:
+    for c in classes:
         named_dist.setdefault(c.name, 0)
 
     counts = list(named_dist.values())
@@ -112,7 +80,7 @@ async def compute_health(project_id: str, db: AsyncSession) -> dict:
     hashes = {}
     dup_pairs = []
     for m in media_list[:2000]:
-        h = difference_hash(m.file_path)
+        h = image_hash(m.file_path)
         if not h:
             continue
         for mid, oh in hashes.items():

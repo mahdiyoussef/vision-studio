@@ -12,7 +12,8 @@ from sqlalchemy import func, update
 
 from apps.backend.src.shared.models import DatasetVersion, Project
 from apps.backend.src.modules.datasets.application.export_service import export_coco
-from apps.backend.src.modules.datasets.domain.frozen_dataset import SUPPORTED_FORMATS, freeze_dataset, manifest_hash
+from apps.backend.src.modules.datasets.domain.frozen_dataset import SUPPORTED_FORMATS, manifest_hash
+from apps.backend.src.modules.datasets.application.dataset_snapshot_service import freeze_dataset
 
 STORAGE_DIR = os.path.abspath("./storage")
 VERSIONS_DIR = os.path.join(STORAGE_DIR, "versions")
@@ -332,4 +333,3 @@ def build_dataset_datasheet(version: DatasetVersion, project: Project | None = N
         "missing_release_metadata": missing_release_metadata,
         "release_ready": len(missing_release_metadata) == 0,
     }
-

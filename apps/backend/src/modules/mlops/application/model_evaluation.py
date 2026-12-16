@@ -19,7 +19,8 @@ from apps.backend.src.shared.schemas import BenchmarkResultResponse
 from apps.backend.src.modules.datasets.application import dataset_version_service
 from apps.backend.src.modules.labeling.domain.annotation_linter import compute_box_iou
 from apps.backend.src.modules.mlops.application.export_benchmark_service import export_model
-from apps.backend.src.modules.datasets.domain.frozen_dataset import materialize_training_snapshot, validate_training_snapshot
+from apps.backend.src.modules.datasets.application.dataset_snapshot_service import materialize_training_snapshot
+from apps.backend.src.modules.datasets.domain.frozen_dataset import validate_training_snapshot
 from apps.backend.src.modules.training.infrastructure.ml_execution import MLUnavailable
 
 IOU_THRESHOLDS = tuple(i / 100 for i in range(50, 100, 5))

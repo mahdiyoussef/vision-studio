@@ -10,12 +10,8 @@ from apps.backend.src.modules.training.interface import training_router as train
 from apps.backend.src.modules.datasets.application import dataset_version_service
 from apps.backend.src.modules.training.application import training_jobs
 from apps.backend.src.modules.training.infrastructure import yolo_runner
-from apps.backend.src.modules.datasets.domain.frozen_dataset import (
-    freeze_dataset,
-    manifest_hash,
-    materialize_training_snapshot,
-    validate_training_snapshot,
-)
+from apps.backend.src.modules.datasets.application.dataset_snapshot_service import freeze_dataset, materialize_training_snapshot
+from apps.backend.src.modules.datasets.domain.frozen_dataset import manifest_hash, validate_training_snapshot
 from apps.backend.src.modules.training.application.training_service import run_training_job_background
 
 

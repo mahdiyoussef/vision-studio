@@ -5,7 +5,7 @@ from sqlalchemy import select
 from apps.backend.src.database.session import get_db
 from apps.backend.src.shared.models import LintFlagRecord, Project
 from apps.backend.src.shared.schemas import DatasetHealthResponse, LintDismissal, LintReportResponse, LintFlagResponse
-from apps.backend.src.modules.datasets.domain.dataset_health import compute_health
+from apps.backend.src.modules.datasets.application.dataset_health_service import compute_health
 from apps.backend.src.modules.labeling.domain.annotation_linter import run_project_linter
 
 router = APIRouter(tags=["Dataset Health & Linting"])

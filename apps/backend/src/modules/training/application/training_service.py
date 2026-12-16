@@ -168,7 +168,7 @@ async def run_training_job_background(run_id: str, shutdown: asyncio.Event | Non
                 if not await asyncio.to_thread(is_ultralytics_available):
                     raise MLUnavailable("Install Ultralytics and PyTorch in the backend environment, or start a demo run.")
                 from apps.backend.src.modules.datasets.application.dataset_version_service import SNAPSHOT_BLOBS
-                from apps.backend.src.modules.datasets.domain.frozen_dataset import materialize_training_snapshot
+                from apps.backend.src.modules.datasets.application.dataset_snapshot_service import materialize_training_snapshot
 
                 snapshot = await db.get(DatasetVersion, run.dataset_version_id) if run.dataset_version_id else None
                 if not snapshot or snapshot.project_id != run.project_id:

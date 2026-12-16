@@ -20,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from apps.backend.src.shared.models import MediaAsset, Annotation, ProjectClass
-from apps.backend.src.modules.datasets.domain.dataset_health import difference_hash
+from apps.backend.src.modules.datasets.infrastructure.image_similarity import difference_hash
 
 
 class ActiveLearningService:
