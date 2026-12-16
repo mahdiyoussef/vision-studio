@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/shared/
 import {
   defaultLabelingShortcuts, formatLabelingChord, labelingChord, labelingCommandIds, labelingCommandNames,
   shortcutConflict, writeLabelingShortcuts, type LabelingCommand, type LabelingShortcuts,
-} from './labelingShortcuts';
+} from '../lib/labelingShortcuts';
 
 type Command = { id?: LabelingCommand; label: string; enabled: boolean; run: () => void };
 

@@ -6,10 +6,10 @@ import { Button } from '@/shared/components/ui/button';
 import {
   annotationPoints, clampCircleEdge, clampImagePoint, nearestEdgePoint, shapeGeometry, shapeTools, translateShape,
   type CanvasAnnotation, type Point, type Shape,
-} from './annotationGeometry';
+} from '../lib/annotationGeometry';
 import type { KeyboardOverlay } from './KeyboardAnnotationPanel';
 
-export type { CanvasAnnotation } from './annotationGeometry';
+export type { CanvasAnnotation } from '../lib/annotationGeometry';
 export type AnnotationTool = Shape | 'select' | 'pan';
 
 interface Props {

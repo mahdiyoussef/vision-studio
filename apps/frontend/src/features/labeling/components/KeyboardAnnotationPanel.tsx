@@ -5,7 +5,7 @@ import { Button } from '@/shared/components/ui/button';
 import {
   annotationPoints, clampImagePoint, shapeGeometry, shapeTools,
   type CanvasAnnotation, type ImageBounds, type Point, type Shape,
-} from './annotationGeometry';
+} from '../lib/annotationGeometry';
 
 export interface KeyboardOverlay {
   cursor: Point;

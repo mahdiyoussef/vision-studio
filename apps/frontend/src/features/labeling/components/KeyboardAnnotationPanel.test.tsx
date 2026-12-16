@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { KeyboardAnnotationPanel } from './KeyboardAnnotationPanel';
-import type { CanvasAnnotation } from './annotationGeometry';
+import type { CanvasAnnotation } from '../lib/annotationGeometry';
 
 function renderPanel(annotations: CanvasAnnotation[] = []) {
   const onChange = vi.fn();

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { LabelingCommands } from './LabelingCommands';
-import { defaultLabelingShortcuts, labelingChord, readLabelingShortcuts, shortcutConflict } from './labelingShortcuts';
+import { defaultLabelingShortcuts, labelingChord, readLabelingShortcuts, shortcutConflict } from '../lib/labelingShortcuts';
 
 const modifiers = { ctrlKey: true, altKey: false, metaKey: false, shiftKey: false, isComposing: false };
 

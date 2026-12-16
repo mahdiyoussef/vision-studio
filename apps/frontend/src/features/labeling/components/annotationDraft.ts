@@ -1,5 +1,5 @@
 import type { AnnotationSnapshot } from '@/features/media/api/mediaApi';
-import type { CanvasAnnotation } from './annotationGeometry';
+import type { CanvasAnnotation } from '../lib/annotationGeometry';
 import type { AnnotationHistory } from './annotationHistory';
 
 interface Draft {
