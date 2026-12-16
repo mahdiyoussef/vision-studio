@@ -5,6 +5,7 @@ import path from 'path';
 
 export default defineConfig({
   plugins: [react()],
+  cacheDir: path.resolve(__dirname, '../../node_modules/.vite/vision-studio-frontend'),
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
