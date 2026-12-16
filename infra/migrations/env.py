@@ -12,8 +12,8 @@ from alembic import context
 # Add project root to sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
-from services.api.database import Base
-from services.api.models import User, Project, ProjectClass, MediaAsset  # noqa: F401
+from apps.backend.src.database.session import Base
+from apps.backend.src.shared import models  # noqa: F401
 
 config = context.config
 
