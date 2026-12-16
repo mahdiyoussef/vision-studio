@@ -1,17 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Project, MediaAsset } from '@vision-studio/shared-types';
-import { downloadLabelMeAnnotations, fetchProjectMedia, uploadProjectMedia, fetchMediaAnnotations, saveMediaAnnotations, getMediaFileUrl, getMediaThumbnailUrl, saveCaptureGroup, AnnotationConflictError, type AnnotationSnapshot } from '@/features/media/api/mediaApi';
+import { downloadLabelMeAnnotations, fetchProjectMedia, uploadProjectMedia, fetchMediaAnnotations, saveMediaAnnotations, getMediaFileUrl, saveCaptureGroup, AnnotationConflictError, type AnnotationSnapshot } from '@/features/media/api/mediaApi';
 import { getProject } from '@/features/projects/api/projectsApi';
 import { AnnotationCanvas, type AnnotationTool } from '@/features/labeling/components/AnnotationCanvas';
-import { AutoLabelPanel } from '@/features/labeling/components/AutoLabelPanel';
-import { KeyboardAnnotationPanel, type KeyboardOverlay } from '@/features/labeling/components/KeyboardAnnotationPanel';
+import type { KeyboardOverlay } from '@/features/labeling/components/KeyboardAnnotationPanel';
 import { annotationInputs, recordAnnotations, startAnnotationHistory, stepAnnotationHistory, type AnnotationHistory } from '@/features/labeling/components/annotationHistory';
 import { readAnnotationDraft, writeAnnotationDraft } from '@/features/labeling/components/annotationDraft';
-import { shapeTools, type CanvasAnnotation } from '@/features/labeling/lib/annotationGeometry';
+import type { CanvasAnnotation } from '@/features/labeling/lib/annotationGeometry';
 import { LabelingCommands } from '@/features/labeling/components/LabelingCommands';
 import { defaultLabelingShortcuts, labelingChord, labelingCommandNames, readLabelingShortcuts, type LabelingCommand, type LabelingShortcuts } from '@/features/labeling/lib/labelingShortcuts';
-import { ReviewQueuePanel } from '@/features/labeling/components/ReviewQueuePanel';
-import { ClassSelector } from '@/features/labeling/components/ClassSelector';
 import { DatasetImportDialog } from '@/features/media/components/DatasetImportDialog';
 import { CocoImportDialog } from '@/features/datasets/components/CocoImportDialog';
 import { ExportDatasetModal } from '@/features/labeling/components/ExportDatasetModal';
@@ -20,19 +17,11 @@ import { CameraManagerModal } from '@/features/labeling/components/CameraManager
 import { SemanticSearchModal } from '@/features/inference/components/SemanticSearchModal';
 import { autoLabelApply, autoLabelPreview, predictSam, previewExternalAnnotations, type AnnotationImportPreview } from '@/services/studioApi';
 import { AnnotationImportDialog } from '@/features/labeling/components/AnnotationImportDialog';
+import { LabelingMediaPanel } from '@/features/labeling/components/LabelingMediaPanel';
+import { LabelingReviewPanel } from '@/features/labeling/components/LabelingReviewPanel';
+import { LabelingWorkspaceToolbar } from '@/features/labeling/components/LabelingWorkspaceToolbar';
 import { Button } from '@/shared/components/ui/button';
 import {
-  Square,
-  Pentagon,
-  Circle,
-  Dot,
-  Minus,
-  Spline,
-  Hand,
-  MousePointer,
-  Save,
-  Upload,
-  Download,
   Image as ImageIcon,
   ArrowLeft,
   ArrowRight,
@@ -41,11 +30,6 @@ import {
   Command,
   Undo2,
   Redo2,
-  ShieldAlert,
-  FileCode,
-  ScanLine,
-  Video,
-  Search,
 } from 'lucide-react';
 
 interface LabelingStudioViewProps {
@@ -55,17 +39,6 @@ interface LabelingStudioViewProps {
   initialMediaId?: string;
   initialAnnotationId?: string;
 }
-
-const drawingTools = [
-  { id: 'select', label: 'Select', Icon: MousePointer },
-  { id: 'box', label: shapeTools.box.label, Icon: Square },
-  { id: 'polygon', label: shapeTools.polygon.label, Icon: Pentagon },
-  { id: 'circle', label: shapeTools.circle.label, Icon: Circle },
-  { id: 'point', label: shapeTools.point.label, Icon: Dot },
-  { id: 'line', label: shapeTools.line.label, Icon: Minus },
-  { id: 'polyline', label: shapeTools.polyline.label, Icon: Spline },
-  { id: 'pan', label: 'Pan', Icon: Hand },
-] as const;
 
 export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
   project,
@@ -399,193 +372,34 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
       />
 
       {/* Left Media Thumbnail Sidebar */}
-      <aside className="labeling-library" aria-label="Image library">
-          <div className="labeling-library-header">
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={busy}
-              onClick={() => {
-                if (!hasUnprotectedWork || window.confirm('Some changes have no local backup. Leave the labeling studio?')) {
-                  onBackToDashboard();
-                }
-              }}
-              className="text-xs text-slate-400 hover:text-slate-200"
-            >
-              <ArrowLeft size={15} aria-hidden="true" /> Projects
-            </Button>
-            <span className="font-mono text-xs text-slate-400">{mediaAssets.length} {mediaAssets.length === 1 ? 'image' : 'images'}</span>
-          </div>
-
-          <div className="p-3">
-            <Button
-              data-testid="btn-upload-images"
-              size="sm"
-              variant={mediaAssets.length ? 'outline' : 'default'}
-              onClick={() => fileInputRef.current?.click()}
-              className="w-full"
-            >
-              <Upload size={15} aria-hidden="true" /> Upload images
-            </Button>
-          </div>
-
-          <div className="px-3 pb-3">
-            <Button size="sm" variant="outline" className="w-full" onClick={() => setImportOpen(true)}>Import folder or ZIP</Button>
-            <Button size="sm" variant="outline" className="mt-2 w-full" disabled={dirty || geometryDraft || busy} onClick={() => setCocoImportOpen(true)}>Import COCO annotations</Button>
-          </div>
-
-          {/* Media Grid List */}
-          <div className="labeling-images">
-            {isLoadingMedia ? (
-              <div className="text-center py-6 text-xs text-slate-500">Loading assets...</div>
-            ) : (
-              mediaAssets.map((media, idx) => {
-                const isActive = idx === activeMediaIndex;
-                return (
-                  <button
-                    type="button"
-                    key={media.id}
-                    aria-current={isActive ? 'true' : undefined}
-                    disabled={!canNavigate}
-                    onClick={() => selectMedia(media.id)}
-                    data-testid={`media-thumb-${media.id}`}
-                    className="labeling-image-row"
-                  >
-                    <div className="w-10 h-10 rounded bg-slate-800 flex items-center justify-center overflow-hidden shrink-0 border border-slate-700/50">
-                      {media.thumbnail_path ? (
-                        <img
-                          src={getMediaThumbnailUrl(media.id)}
-                          alt=""
-                          className="w-full h-full object-cover"
-                          onError={(e) => {
-                            (e.target as HTMLImageElement).style.display = 'none';
-                          }}
-                        />
-                      ) : (
-                        <ImageIcon className="h-5 w-5 text-slate-500" />
-                      )}
-                    </div>
-
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-medium text-slate-200 truncate">{media.filename}</div>
-                      <div className="mt-1 text-[11px] text-slate-400">
-                        {histories[media.id]?.current ? (
-                          <span className="text-brand-300">Unsaved</span>
-                        ) : media.annotation_status === 'completed' ? (
-                          <span className="text-emerald-400">Labeled</span>
-                        ) : (
-                          <span>Unlabeled</span>
-                        )}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })
-            )}
-          </div>
-      </aside>
+      <LabelingMediaPanel
+        mediaAssets={mediaAssets} activeMediaIndex={activeMediaIndex} isLoadingMedia={isLoadingMedia}
+        histories={histories} busy={busy} canNavigate={canNavigate} cocoImportDisabled={dirty || geometryDraft || busy}
+        onBackToDashboard={() => {
+          if (!hasUnprotectedWork || window.confirm('Some changes have no local backup. Leave the labeling studio?')) {
+            onBackToDashboard();
+          }
+        }}
+        onUpload={() => fileInputRef.current?.click()} onImport={() => setImportOpen(true)}
+        onImportCoco={() => setCocoImportOpen(true)} onSelectMedia={selectMedia}
+      />
 
       {/* Main Studio Area */}
       <div className="labeling-editor">
         {/* Top Control Bar */}
-        <div className="labeling-toolbar">
-          <div className="labeling-tool-selection">
-            {/* Annotation Tool Modes */}
-            <div className="shape-tools mouse-shape-tools" role="group" aria-label="Drawing tools">
-              {drawingTools.map(({ id, label, Icon }) => (
-                <button key={id} type="button" data-testid={`tool-${id}`} title={label}
-                  disabled={busy || keyboardDraft || (mouseDraft && activeTool !== id)}
-                  className={activeTool === id ? 'is-active' : ''}
-                  aria-pressed={activeTool === id} onClick={() => setActiveTool(id)}>
-                  <Icon size={14} aria-hidden="true" />
-                  <span>{label}</span>
-                </button>
-              ))}
-            </div>
-
-            {/* Class Selector Bar */}
-            <ClassSelector
-              classes={project.classes}
-              activeClassId={activeClassId}
-              onSelectClass={(id) => setActiveClassId(id)}
-            />
-          </div>
-
-          <div className="labeling-toolbar-actions">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleRunSamWand}
-              disabled={!canEdit || !bounds || !activeClassId || geometryDraft}
-              title="SAM 2: Auto-Segment foreground object at center"
-            >
-              <ScanLine className="h-3.5 w-3.5 mr-1" />
-              SAM 2 segment
-            </Button>
-
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setIsCameraModalOpen(true)}
-              title="Connect RTSP / IP Camera and grab frames"
-            >
-              <Video className="h-3.5 w-3.5" /> RTSP cameras
-            </Button>
-
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setIsSearchModalOpen(true)}
-              title="Local Semantic Image Search & Clustering (F20)"
-            >
-              <Search className="h-3.5 w-3.5" /> Semantic search
-            </Button>
-
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setIsLinterModalOpen(true)}
-              title="Audit dataset annotations for bugs and noise"
-            >
-              <ShieldAlert className="h-3.5 w-3.5" /> Quality linter
-            </Button>
-
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => annotationFileInputRef.current?.click()}
-              disabled={!canSave || dirty}
-              className="border-slate-700 text-slate-300 hover:bg-slate-800 text-xs"
-              title="Import LabelMe JSON, Pascal VOC, or CVAT XML"
-            >
-              <FileCode className="h-3.5 w-3.5 mr-1" /> Import labels
-            </Button>
-            <Button variant="outline" size="sm" disabled={!activeMedia || !canSave || dirty || !annotations.length}
-              title="Download saved annotations for this image"
-              onClick={() => void runAnnotationOperation(() => downloadLabelMeAnnotations(activeMediaId, activeMedia.filename))}>
-              <Download size={14} aria-hidden="true" /> LabelMe JSON
-            </Button>
-
-            <AutoLabelPanel disabled={!canEdit || geometryDraft} canApply={canSave && !dirty} onRequest={handleAutoLabel} />
-            <Button
-              data-testid="btn-save-annotations"
-              size="sm"
-              onClick={() => void handleSaveAnnotations()}
-              disabled={!canSave}
-            >
-              <Save className="h-3.5 w-3.5 mr-1.5" /> Save Annotations
-            </Button>
-
-            <Button
-              data-testid="btn-open-export"
-              size="sm"
-              variant="outline"
-              onClick={() => setIsExportModalOpen(true)}
-            >
-              <Download className="h-3.5 w-3.5 mr-1.5" /> Export Dataset
-            </Button>
-          </div>
-        </div>
+        <LabelingWorkspaceToolbar
+          classes={project.classes} activeClassId={activeClassId} activeTool={activeTool}
+          keyboardDraft={keyboardDraft} mouseDraft={mouseDraft} geometryDraft={geometryDraft}
+          busy={busy} canEdit={canEdit} canSave={canSave} dirty={dirty}
+          samDisabled={!canEdit || !bounds || !activeClassId || geometryDraft}
+          downloadDisabled={!activeMedia || !canSave || dirty || !annotations.length}
+          setActiveTool={setActiveTool} setActiveClassId={setActiveClassId}
+          onRunSamWand={handleRunSamWand} onOpenCamera={() => setIsCameraModalOpen(true)}
+          onOpenSearch={() => setIsSearchModalOpen(true)} onOpenLinter={() => setIsLinterModalOpen(true)}
+          onImportLabels={() => annotationFileInputRef.current?.click()}
+          onDownloadLabels={() => void runAnnotationOperation(() => downloadLabelMeAnnotations(activeMediaId, activeMedia.filename))}
+          onAutoLabel={handleAutoLabel} onSave={() => void handleSaveAnnotations()} onExport={() => setIsExportModalOpen(true)}
+        />
 
         {activeMedia && (
           <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-800 bg-slate-900/80 px-4 py-2">
@@ -693,26 +507,22 @@ export const LabelingStudioView: React.FC<LabelingStudioViewProps> = ({
                   disabled={!canEdit || keyboardDraft}
                 /></div>
               </div>
-              {(reviewOpen || (keyboardEnabled && bounds && history)) && <div className="labeling-inspectors">
-              {reviewOpen && (
-                <ReviewQueuePanel projectId={project.id} mediaId={activeMediaId} revision={history?.base.revision}
-                  blocked={!canEdit || dirty || geometryDraft || conflict} canNavigate={canNavigate} onSelectMedia={selectMedia} onSavingChange={setBusy} />
-              )}
-              {keyboardEnabled && bounds && history && (
-                <KeyboardAnnotationPanel
-                  key={`${activeMedia.id}:${history.base.revision}:${requestedLabel.annotationId ?? ''}`}
-                  bounds={bounds}
-                  annotations={annotations}
-                  classes={project.classes}
-                  activeClassId={activeClassId}
-                  onChange={record}
-                  onOverlay={setOverlay}
-                  onDraftChange={setKeyboardDraft}
-                  initialAnnotationId={activeMedia.id === requestedLabel.mediaId ? requestedLabel.annotationId : undefined}
-                  disabled={busy || mouseDraft}
-                />
-              )}
-              </div>}
+              <LabelingReviewPanel
+                review={reviewOpen ? {
+                  projectId: project.id, mediaId: activeMediaId, revision: history?.base.revision,
+                  blocked: !canEdit || dirty || geometryDraft || conflict, canNavigate,
+                  onSelectMedia: selectMedia, onSavingChange: setBusy,
+                } : null}
+                keyboard={keyboardEnabled && bounds && history ? {
+                  key: `${activeMedia.id}:${history.base.revision}:${requestedLabel.annotationId ?? ''}`,
+                  props: {
+                    bounds, annotations, classes: project.classes, activeClassId, onChange: record,
+                    onOverlay: setOverlay, onDraftChange: setKeyboardDraft,
+                    initialAnnotationId: activeMedia.id === requestedLabel.mediaId ? requestedLabel.annotationId : undefined,
+                    disabled: busy || mouseDraft,
+                  },
+                } : null}
+              />
             </>
           ) : (
             <div className="inspection-empty canvas-well grow">
