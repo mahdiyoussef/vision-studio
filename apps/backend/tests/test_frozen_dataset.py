@@ -6,7 +6,7 @@ import pytest
 import yaml
 from PIL import Image
 from apps.backend.src.shared.models import AugmentationRecipe, TrainingRecipeSnapshot
-from apps.backend.src.modules.training.interface import router as training_routes
+from apps.backend.src.modules.training.interface import training_router as training_routes
 from apps.backend.src.modules.datasets.application import dataset_version_service
 from apps.backend.src.modules.training.application import training_jobs
 from apps.backend.src.modules.training.infrastructure import yolo_runner

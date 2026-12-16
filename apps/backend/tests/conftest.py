@@ -47,7 +47,7 @@ async def isolate_training_jobs(db_engine, monkeypatch):
     """Background jobs share test fixtures' database isolation."""
     from apps.backend.src.modules.training.application import training_jobs
     from apps.backend.src.modules.training.application import training_service
-    from apps.backend.src.modules.training.interface import router as training
+    from apps.backend.src.modules.training.interface import training_router as training
 
     factory = async_sessionmaker(bind=db_engine, expire_on_commit=False)
     monkeypatch.setattr(training_service, "async_session_maker", factory)

@@ -110,7 +110,7 @@ async def test_graceful_shutdown_requeues_active_run_and_restart_retains_identit
 async def test_versioned_training_job_contract_supports_submit_reconnect_events_and_cancel(
     client, monkeypatch,
 ):
-    from apps.backend.src.modules.training.interface import router as training_router
+    from apps.backend.src.modules.training.interface import training_router as training_router
 
     monkeypatch.setattr(training_router, "enqueue_training_run", enqueue_training_run)
     project = await client.post("/projects", json={

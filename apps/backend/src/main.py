@@ -13,7 +13,7 @@ from apps.backend.src.modules.training.application.training_service import train
 from apps.backend.src.modules.projects.interface import projects_router as projects
 from apps.backend.src.modules.media.interface import media_router as media
 from apps.backend.src.modules.augmentation.interface import augmentation_router as augmentation
-from apps.backend.src.modules.training.interface import router as training
+from apps.backend.src.modules.training.interface import training_router as training
 from apps.backend.src.modules.datasets.interface import datasets_router as datasets
 from apps.backend.src.modules.mlops.interface import router as registry
 from apps.backend.src.modules.labeling.interface import auto_label_router as auto_label
