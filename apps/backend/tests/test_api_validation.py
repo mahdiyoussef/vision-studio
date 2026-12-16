@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from apps.backend.src.shared import errors
-from apps.backend.src.modules.system.interface import health_router as health
+from apps.backend.src.modules.labeling.interface import lint_router as health
 from apps.backend.src.modules.inference.interface import inference_router as inference
 from apps.backend.src.modules.labeling.domain import annotation_validation
 from apps.backend.src.modules.inference.application.inference_sources import SourceUnavailable

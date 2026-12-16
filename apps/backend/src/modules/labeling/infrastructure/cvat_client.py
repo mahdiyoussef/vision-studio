@@ -10,7 +10,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from apps.backend.src.modules.datasets.application.export_service import is_polygon_self_intersecting
+from apps.backend.src.modules.labeling.domain.polygon_geometry import is_polygon_self_intersecting
 
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 

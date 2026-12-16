@@ -1,26 +1,12 @@
-"""Annotation Quality Linter Service.
+"""Geometry rules for annotation quality checks."""
 
-Scans project annotations to detect defects:
-- TINY_BOX: Too small bounding boxes (degenerate labels)
-- TRUNCATED_BOX: Border-clipped objects that may be truncated
-- DUPLICATE_BOX: High IoU overlapping annotations of the same class
-- ASPECT_RATIO_OUTLIER: Extreme aspect ratio anomalies (>10:1 or <1:10)
-- INVALID_POLYGON: Polygons with < 3 points or self-intersections
-- EMPTY_COORDINATES: Negative dimensions or missing coords
-"""
-import asyncio
 import hashlib
 import json
 import math
-from collections import defaultdict
-from typing import List, Dict, Any, Tuple
-from PIL import Image, ImageOps
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, delete
+from typing import Any, Dict, List, Tuple
 
-from apps.backend.src.shared.models import Annotation, MediaAsset, LintFlagRecord, MediaGeoReference, Project
 from apps.backend.src.modules.labeling.domain.annotation_state import OBJECT_SHAPES
-from apps.backend.src.modules.datasets.application.export_service import is_polygon_self_intersecting
+from apps.backend.src.modules.labeling.domain.polygon_geometry import is_polygon_self_intersecting
 
 RULE_VERSION = 3
 
@@ -51,7 +37,7 @@ def compute_box_iou(b1: Dict[str, float], b2: Dict[str, float]) -> float:
     return inter_area / union_area
 
 
-def lint_single_annotation(ann: Annotation, media: MediaAsset | None = None) -> List[Tuple[str, str, str]]:
+def lint_single_annotation(ann: Any, media: Any = None) -> List[Tuple[str, str, str]]:
     """Returns list of (rule, severity, message) tuples for an annotation."""
     flags: List[Tuple[str, str, str]] = []
     bbox = ann.bbox or {}
@@ -132,112 +118,6 @@ def lint_single_annotation(ann: Annotation, media: MediaAsset | None = None) -> 
     return flags
 
 
-def _near_duplicates(media_list: list[MediaAsset]) -> list[dict]:
-    candidates = defaultdict(list)
-    pairs = []
-    for current in media_list:
-        try:
-            with Image.open(current.file_path) as source:
-                image = ImageOps.exif_transpose(source)
-                luminance = list(image.convert("L").resize((9, 8)).getdata())
-                color = image.convert("RGB").resize((1, 1)).getpixel((0, 0))
-        except (OSError, ValueError, Image.DecompressionBombError):
-            continue
-        signature = sum(
-            int(luminance[y * 9 + x] > luminance[y * 9 + x + 1]) << (y * 8 + x)
-            for y in range(8) for x in range(8)
-        )
-        keys = [(chunk, (signature >> (13 * chunk)) & 8191) for chunk in range(5)]
-        related = {row[0].id: row for key in keys for row in candidates[key]}
-        for other, first_signature, first_color in related.values():
-            distance = (signature ^ first_signature).bit_count()
-            if distance <= 4 and max(abs(left - right) for left, right in zip(color, first_color, strict=True)) <= 24:
-                pairs.append({
-                    "first_media_id": other.id, "first_filename": other.filename,
-                    "second_media_id": current.id, "second_filename": current.filename, "distance": distance,
-                })
-                if len(pairs) == 200:
-                    return pairs
-        for key in keys:
-            candidates[key].append((current, signature, color))
-    return pairs
-
-
-def _geometry_signature(rule, annotations):
+def geometry_signature(rule, annotations):
     data = [(ann.id, ann.project_class_id, ann.annotation_type, ann.bbox, ann.coordinates) for ann in annotations]
     return hashlib.sha256(json.dumps([RULE_VERSION, rule, data], sort_keys=True).encode()).hexdigest()
-
-
-async def run_project_linter(project_id: str, db: AsyncSession) -> Dict[str, Any]:
-    project = await db.get(Project, project_id)
-    task_type = project.task_type if project else "detection"
-    media_list = (await db.scalars(
-        select(MediaAsset).where(MediaAsset.project_id == project_id).order_by(MediaAsset.id),
-    )).all()
-    geo_refs = set((await db.scalars(
-        select(MediaGeoReference.media_id).join(MediaAsset, MediaAsset.id == MediaGeoReference.media_id)
-        .where(MediaAsset.project_id == project_id)
-    )).all())
-    geo_metadata = dict((await db.execute(
-        select(MediaGeoReference.media_id, MediaGeoReference.source_metadata)
-        .join(MediaAsset, MediaAsset.id == MediaGeoReference.media_id)
-        .where(MediaAsset.project_id == project_id)
-    )).all())
-    similar = await asyncio.to_thread(_near_duplicates, media_list)
-    dismissed = set(await db.scalars(
-        select(LintFlagRecord.issue_signature).where(
-            LintFlagRecord.project_id == project_id, LintFlagRecord.dismissed.is_(True),
-            LintFlagRecord.rule_version == RULE_VERSION,
-        ),
-    ))
-    await db.execute(delete(LintFlagRecord).where(
-        LintFlagRecord.project_id == project_id, LintFlagRecord.dismissed.is_(False),
-    ))
-
-    flags = []
-    dismissed_count = 0
-
-    def record(ann: Annotation, rule: str, severity: str, message: str, matching: Annotation | None = None):
-        nonlocal dismissed_count
-        signature = _geometry_signature(rule, (ann, matching) if matching else (ann,))
-        if signature in dismissed:
-            dismissed_count += 1
-            return
-        flag = LintFlagRecord(
-            project_id=project_id, media_id=ann.media_id, annotation_id=ann.id, rule=rule,
-            severity=severity, message=message, rule_version=RULE_VERSION, issue_signature=signature,
-        )
-        db.add(flag)
-        flags.append(flag)
-
-    for media in media_list:
-        annotations = sorted(media.annotations, key=lambda ann: ann.id)
-        if media.id in geo_refs:
-            metadata = geo_metadata.get(media.id) or {}
-            crs = metadata.get("crs") or metadata.get("srs") or metadata.get("epsg")
-            if not crs:
-                record_for_media = next((ann for ann in annotations), None)
-                if record_for_media:
-                    record(record_for_media, "GEOAI_CRS_UNDECLARED", "warning",
-                           "Georeferenced image does not declare a CRS. Spatial splits and raster inference may compare incompatible coordinates.")
-        for i, ann in enumerate(annotations):
-            for rule, severity, message in lint_single_annotation(ann, media):
-                record(ann, rule, severity, message)
-            if task_type == "segmentation" and ann.annotation_type not in {"polygon", "circle"}:
-                record(ann, "SEGMENTATION_NON_MASK_GEOMETRY", "warning",
-                       f"{ann.annotation_type} geometry is not an instance mask; use polygon or circle geometry for segmentation.")
-            if ann.annotation_type not in OBJECT_SHAPES:
-                continue
-            for other in annotations[i + 1:]:
-                if other.annotation_type not in OBJECT_SHAPES or ann.project_class_id != other.project_class_id or not ann.bbox or not other.bbox:
-                    continue
-                if not all(key in ann.bbox and key in other.bbox for key in ("x", "y", "w", "h")):
-                    continue
-                overlap = compute_box_iou(ann.bbox, other.bbox)
-                if overlap >= 0.90:
-                    record(ann, "DUPLICATE_BOX", "error", f"Duplicate annotation with IoU={overlap:.2f}.", other)
-    await db.commit()
-    return {
-        "project_id": project_id, "total_annotations_scanned": sum(len(media.annotations) for media in media_list),
-        "total_flags": len(flags), "flags": flags, "similar_images": similar, "dismissed_count": dismissed_count,
-    }

@@ -18,7 +18,7 @@ from sqlalchemy import select
 
 from apps.backend.src.shared.models import Project, ProjectClass, Annotation, MediaAsset
 from apps.backend.src.shared.schemas import AnnotationCreate
-from apps.backend.src.modules.labeling.domain.annotation_state import lock_annotation_image
+from apps.backend.src.modules.labeling.infrastructure.annotation_state_queries import lock_annotation_image
 from apps.backend.src.modules.labeling.domain.annotation_validation import check_polygon_budget, coordinates, point_geometry, validated_annotation
 from apps.backend.src.modules.projects.application.project_classes import lock_project
 
@@ -325,4 +325,3 @@ async def import_annotations_to_media(
     media.annotation_status = "completed"
     await db.commit()
     return imported_count, new_classes
-

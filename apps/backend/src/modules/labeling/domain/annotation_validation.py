@@ -1,6 +1,6 @@
 from math import hypot, isclose, isfinite, pi
 
-from apps.backend.src.modules.datasets.application.export_service import is_polygon_self_intersecting
+from apps.backend.src.modules.labeling.domain.polygon_geometry import is_polygon_self_intersecting
 
 BOX_KEYS = ("x", "y", "w", "h")
 MAX_POLYGON_VERTICES_PER_WRITE = 12_000

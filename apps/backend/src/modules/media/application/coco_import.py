@@ -6,8 +6,8 @@ import json
 from math import isfinite
 from pathlib import PurePosixPath
 
-from apps.backend.src.modules.labeling.domain.annotation_state import annotation_revision
-from apps.backend.src.modules.datasets.application.export_service import is_polygon_self_intersecting
+from apps.backend.src.modules.labeling.application.annotation_revision import annotation_revision
+from apps.backend.src.modules.labeling.domain.polygon_geometry import is_polygon_self_intersecting
 
 MAX_DOCUMENT_BYTES = 16 * 1024**2
 MAX_POLYGON_VERTICES = 512

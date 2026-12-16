@@ -4,7 +4,7 @@ import zipfile
 import pytest
 from PIL import Image
 from httpx import AsyncClient
-from apps.backend.src.modules.datasets.application.export_service import is_polygon_self_intersecting
+from apps.backend.src.modules.labeling.domain.polygon_geometry import is_polygon_self_intersecting
 
 
 def create_dummy_image_bytes(format="JPEG", size=(400, 300)):

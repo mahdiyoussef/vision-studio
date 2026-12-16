@@ -56,7 +56,9 @@ from apps.backend.src.shared.schemas import (
     SemanticSearchResponse,
     ClusterListResponse,
 )
-from apps.backend.src.modules.labeling.domain.annotation_state import OBJECT_SHAPES, annotation_revision, latest_review_decisions, lock_annotation_image
+from apps.backend.src.modules.labeling.domain.annotation_state import OBJECT_SHAPES
+from apps.backend.src.modules.labeling.application.annotation_revision import annotation_revision
+from apps.backend.src.modules.labeling.infrastructure.annotation_state_queries import latest_review_decisions, lock_annotation_image
 from apps.backend.src.modules.labeling.domain.annotation_validation import check_polygon_budget, validated_annotation
 from apps.backend.src.modules.media.application.image_ingestion import (
     MAX_BATCH_BYTES, MAX_FILES, MAX_IMAGE_BYTES, copy_upload, normalize_image,
@@ -1092,5 +1094,3 @@ async def list_image_clusters(
         project_id=project_id,
         clusters=clusters,
     )
-
-
