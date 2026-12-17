@@ -1,4 +1,4 @@
-import { Boxes, Crosshair, FlaskConical, FolderOpen, HeartPulse, ListChecks, Map, ScanLine, Settings, SlidersHorizontal, Tags } from 'lucide-react';
+import { Boxes, FlaskConical, FolderOpen, HeartPulse, ListChecks, Map, ScanLine, Settings, SlidersHorizontal, Tags } from 'lucide-react';
 
 const navigation = {
   projects: { label: 'Projects', Icon: FolderOpen },
@@ -51,7 +51,7 @@ export function Sidebar({ activeTab, onSelectTab }: SidebarProps) {
   return (
     <aside className="shell-sidebar">
       <div className="shell-brand" aria-label="Vision Studio">
-        <span className="brand-mark"><Crosshair size={19} aria-hidden="true" /></span>
+        <img className="brand-mark" src={`${import.meta.env.BASE_URL}vision-studio.png`} alt="" width={32} height={32} />
         <span>Vision Studio</span>
       </div>
       <nav className="shell-nav" aria-label="Workspace">

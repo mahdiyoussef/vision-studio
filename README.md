@@ -1,4 +1,4 @@
-# Vision Studio
+# <img src="apps/frontend/public/vision-studio.png" alt="" width="40" height="40"> Vision Studio
 
 Vision Studio is a web workspace for medical, satellite, and general imagery. The single React frontend in `apps/frontend` is backed by the FastAPI implementation in `apps/backend` and a local SQLite catalog.
 
@@ -6,6 +6,34 @@ Vision Studio is a web workspace for medical, satellite, and general imagery. Th
 - **Models** covers training runs, saved experiments, benchmarking, and image inference.
 - **GeoAI** covers map-based review and georeferenced imagery.
 - **Legacy edge API** lives in `src/vision_studio` and remains available to existing Flask API clients.
+
+## Workspace screenshots
+
+Captured in Vision Studio with the bundled synthetic aerial practice imagery. The training and registry views show a CPU run from that dataset.
+
+### Image labeling
+
+Browse project images and draw, review, and save class-labeled bounding boxes.
+
+![Labeling workspace showing aerial practice imagery with four annotated buildings and the project image library](assets/screenshots/labeling.webp)
+
+### Model training
+
+Choose a dataset snapshot and inspect the training configuration, epoch metrics, and job history.
+
+![Training console showing the completed Aerial CPU baseline run, validation chart, and per-epoch metrics](assets/screenshots/training.webp)
+
+### Runs and models
+
+Review saved experiments, trace registered models to their runs, and prepare artifacts for evaluation or export.
+
+![Runs and models workspace showing the aerial experiment and its registered model](assets/screenshots/runs-and-models.webp)
+
+### GeoAI mapping
+
+Place project imagery on the map and review its projected labels and geographic bounds.
+
+![GeoAI workspace showing georeferenced aerial practice imagery and image-placement controls](assets/screenshots/geoai.webp)
 
 ## Versioned releases
 
